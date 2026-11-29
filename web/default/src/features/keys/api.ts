@@ -59,6 +59,28 @@ export async function getApiKey(id: number): Promise<ApiResponse<ApiKey>> {
   return res.data
 }
 
+export async function getApiKeyModels(
+  tokenKey: string,
+  signal: AbortSignal
+): Promise<string[]> {
+  try {
+    const res = await api.get<{ data?: { models: string[] } }>(
+      '/api/usage/token/models',
+      {
+        headers: { Authorization: `Bearer ${tokenKey}` },
+        signal,
+        disableDuplicate: true,
+        skipErrorHandler: true,
+        skipBusinessError: true,
+      } as Record<string, unknown>
+    )
+    return res.data.data?.models ?? []
+  } catch {
+    // Model suggestions are optional. The dialog still accepts manual input.
+    return []
+  }
+}
+
 // Create a new API key
 export async function createApiKey(
   data: ApiKeyFormData

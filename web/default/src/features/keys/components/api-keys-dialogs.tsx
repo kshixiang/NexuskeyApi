@@ -49,6 +49,7 @@ export function ApiKeysDialogs() {
       <CCSwitchDialog
         open={open === 'cc-switch'}
         onOpenChange={(isOpen) => !isOpen && setOpen(null)}
+        token={currentRow}
         tokenKey={resolvedKey}
       />
     </>

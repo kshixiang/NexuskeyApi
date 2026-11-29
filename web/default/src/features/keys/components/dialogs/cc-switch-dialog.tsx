@@ -20,7 +20,8 @@ import { useState, useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { getUserModels } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
+import { formatDateTimeStr } from '@/lib/format'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { Button } from '@/components/ui/button'
 import { ComboboxInput } from '@/components/ui/combobox-input'
@@ -31,8 +32,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { getApiKeyModels } from '../../api'
 import {
   buildCCSwitchImportURL,
   buildCodeBuddyConfig,
@@ -40,12 +43,12 @@ import {
   withV1Endpoint,
   type CodeBuddyConfigFormat,
 } from '../../lib/cc-switch'
+import type { ApiKey } from '../../types'
 
 const APP_CONFIGS = {
   claude: {
     label: 'Claude',
     importApp: 'claude',
-    defaultName: 'My Claude',
     modelFields: [
       { key: 'model', labelKey: 'Primary Model', required: true },
       { key: 'haikuModel', labelKey: 'Haiku Model', required: false },
@@ -56,33 +59,31 @@ const APP_CONFIGS = {
   codex: {
     label: 'Codex',
     importApp: 'codex',
-    defaultName: 'My Codex',
     defaultModel: 'gpt-5.5',
+    modelPattern: /gpt|codex/i,
     modelFields: [{ key: 'model', labelKey: 'Primary Model', required: true }],
   },
   gemini: {
     label: 'Gemini',
     importApp: 'gemini',
-    defaultName: 'My Gemini',
+    modelPattern: /gemini/i,
     modelFields: [{ key: 'model', labelKey: 'Primary Model', required: true }],
   },
   grok: {
     label: 'Grok',
     importApp: 'grokbuild',
-    defaultName: 'My Grok',
     defaultModel: 'grok-4.5',
+    modelPattern: /grok/i,
     modelFields: [{ key: 'model', labelKey: 'Primary Model', required: true }],
   },
   codebuddy: {
     label: 'CodeBuddy',
     importApp: null,
-    defaultName: 'My CodeBuddy',
     modelFields: [{ key: 'model', labelKey: 'Primary Model', required: true }],
   },
   workbuddy: {
     label: 'WorkBuddy',
     importApp: 'workbuddy',
-    defaultName: 'My WorkBuddy',
     modelFields: [{ key: 'model', labelKey: 'Primary Model', required: true }],
   },
 } as const
@@ -104,54 +105,100 @@ function getServerAddress(): string {
   return resolveAbsoluteHttpURL(window.location.origin)
 }
 
-function getDefaultModels(app: AppType): Record<string, string> {
+function getDefaultModels(
+  app: AppType,
+  models: string[]
+): Record<string, string> {
+  if (app === 'claude') {
+    const haikuModel = models.find((model) => /haiku/i.test(model))
+    const sonnetModel = models.find((model) => /sonnet/i.test(model))
+    const opusModel = models.find((model) => /opus/i.test(model))
+    const claudeModel = models.find((model) => /claude/i.test(model))
+    return {
+      model:
+        sonnetModel ??
+        opusModel ??
+        haikuModel ??
+        claudeModel ??
+        models[0] ??
+        '',
+      haikuModel: haikuModel ?? '',
+      sonnetModel: sonnetModel ?? '',
+      opusModel: opusModel ?? '',
+    }
+  }
+
   const config = APP_CONFIGS[app]
-  return 'defaultModel' in config ? { model: config.defaultModel } : {}
+  if ('defaultModel' in config && models.includes(config.defaultModel)) {
+    return { model: config.defaultModel }
+  }
+  const matchingModel =
+    'modelPattern' in config
+      ? models.find((model) => config.modelPattern.test(model))
+      : undefined
+  return { model: matchingModel ?? models[0] ?? '' }
 }
 
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
+  token: ApiKey | null
   tokenKey: string
 }
 
 export function CCSwitchDialog(props: Props) {
   const { t } = useTranslation()
   const { copyToClipboard } = useCopyToClipboard()
+  const userGroup = useAuthStore((s) => s.auth.user?.group)
   const [app, setApp] = useState<AppType>('claude')
-  const [name, setName] = useState<string>(APP_CONFIGS.claude.defaultName)
-  const [models, setModels] = useState<Record<string, string>>({})
+  const [openedAt, setOpenedAt] = useState('')
+  const [customName, setCustomName] = useState<string>()
+  const [customModels, setCustomModels] = useState<Record<string, string>>({})
 
-  const { data: modelsData } = useQuery({
-    queryKey: ['user-models-ccswitch'],
-    queryFn: getUserModels,
-    enabled: props.open,
-    staleTime: 5 * 60 * 1000,
+  const token = props.token
+  const group = token?.group?.trim() || userGroup?.trim()
+  const groupName = group === 'auto' ? t('Auto') : group || t('User Group')
+  const defaultName = `${groupName} ${openedAt}`
+  const name = customName ?? defaultName
+
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- The token ID scopes the query without exposing the secret in the cache key.
+  const { data: availableModels } = useQuery({
+    queryKey: [
+      'api-key-models',
+      token?.id,
+      group,
+      token?.model_limits_enabled,
+      token?.model_limits,
+    ],
+    queryFn: ({ signal }) => getApiKeyModels(props.tokenKey, signal),
+    enabled: props.open && Boolean(token && props.tokenKey),
   })
 
-  const modelOptions = useMemo(() => {
-    const items = modelsData?.data ?? []
-    return items.map((m) => ({ value: m, label: m }))
-  }, [modelsData?.data])
+  const modelOptions = useMemo(
+    () =>
+      (availableModels ?? []).map((model) => ({ value: model, label: model })),
+    [availableModels]
+  )
+  const models = {
+    ...getDefaultModels(app, availableModels ?? []),
+    ...customModels,
+  }
 
   useEffect(() => {
     if (props.open) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setModels({})
-
+      setOpenedAt(formatDateTimeStr(new Date()))
       setApp('claude')
-
-      setName(APP_CONFIGS.claude.defaultName)
+      setCustomName(undefined)
+      setCustomModels({})
     }
   }, [props.open])
 
   const currentConfig = APP_CONFIGS[app]
 
   const handleAppChange = (val: string) => {
-    const appVal = val as AppType
-    setApp(appVal)
-    setName(APP_CONFIGS[appVal].defaultName)
-    setModels(getDefaultModels(appVal))
+    setApp(val as AppType)
+    setCustomModels({})
   }
 
   const handleSubmit = async (format: CodeBuddyConfigFormat = 'cc-switch') => {
@@ -219,29 +266,30 @@ export function CCSwitchDialog(props: Props) {
           </div>
 
           <div className='space-y-2'>
-            <Label>{t('Name')}</Label>
-            <ComboboxInput
-              options={[]}
+            <Label htmlFor='cc-switch-name'>{t('Name')}</Label>
+            <Input
+              id='cc-switch-name'
               value={name}
-              onValueChange={setName}
-              placeholder={currentConfig.defaultName}
-              emptyText=''
+              onChange={(event) => setCustomName(event.target.value)}
+              placeholder={defaultName}
             />
           </div>
 
           {currentConfig.modelFields.map((field) => (
             <div key={field.key} className='space-y-2'>
-              <Label>
+              <Label htmlFor={`cc-switch-${field.key}`}>
                 {t(field.labelKey)}
                 {field.required && (
                   <span className='text-destructive ml-0.5'>*</span>
                 )}
               </Label>
               <ComboboxInput
+                id={`cc-switch-${field.key}`}
                 options={modelOptions}
+                showAllOptionsWhenSelected
                 value={models[field.key] || ''}
                 onValueChange={(v) =>
-                  setModels((prev) => ({ ...prev, [field.key]: v }))
+                  setCustomModels((prev) => ({ ...prev, [field.key]: v }))
                 }
                 placeholder={t('Select or enter model name')}
                 emptyText={t('No models found')}

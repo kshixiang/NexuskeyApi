@@ -34,6 +34,7 @@ interface ComboboxInputProps {
   onValueChange: (value: string) => void
   placeholder?: string
   emptyText?: string
+  showAllOptionsWhenSelected?: boolean
   className?: string
   id?: string
 }
@@ -44,6 +45,7 @@ export function ComboboxInput({
   onValueChange,
   placeholder = 'Select or type...',
   emptyText = 'No option found.',
+  showAllOptionsWhenSelected = false,
   className,
   id,
 }: ComboboxInputProps) {
@@ -56,13 +58,19 @@ export function ComboboxInput({
 
   const filteredOptions = React.useMemo(() => {
     if (!value.trim()) return options
+    if (
+      showAllOptionsWhenSelected &&
+      options.some((option) => option.value === value)
+    ) {
+      return options
+    }
     const search = value.toLowerCase().trim()
     return options.filter(
       (option) =>
         option.label.toLowerCase().includes(search) ||
         option.value.toLowerCase().includes(search)
     )
-  }, [options, value])
+  }, [options, value, showAllOptionsWhenSelected])
 
   // Reset highlight when filtered options change
   React.useEffect(() => {
