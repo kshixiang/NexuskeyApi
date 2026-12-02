@@ -554,13 +554,7 @@ func SaveUpstreamGroupConfig(id int, input UpstreamGroupConfig) error {
 	}
 	base := strings.TrimRight(strings.TrimSpace(input.BaseURL), "/")
 	if base != "" {
-		var source string
-		err := model.DB.Table("upstream_quote_channels AS ch").Select("ch.source").
-			Joins("JOIN upstream_quote_groups AS grp ON grp.channel_id = ch.id").Where("grp.id = ?", id).Scan(&source).Error
-		if err != nil {
-			return err
-		}
-		if err := validateUpstreamGroupBaseURL(base, source); err != nil {
+		if err := validateUpstreamGroupBaseURL(base); err != nil {
 			return err
 		}
 		base = strings.TrimSuffix(base, "/v1")
@@ -594,13 +588,11 @@ func SaveUpstreamGroupConfig(id int, input UpstreamGroupConfig) error {
 	return updateUpstreamDraft(model.DB, id, input.Revision, values)
 }
 
-func validateUpstreamGroupBaseURL(base, source string) error {
-	_, _, domain := upstreamSource(source)
+func validateUpstreamGroupBaseURL(base string) error {
 	parsed, err := url.Parse(base)
-	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
-		(parsed.Port() != "" && parsed.Port() != "443") || domain == "" ||
-		(parsed.Hostname() != domain && !strings.HasSuffix(parsed.Hostname(), "."+domain)) {
-		return fmt.Errorf("enter an HTTPS API base URL for %s", domain)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil ||
+		parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Port() != "" && parsed.Port() != "443") {
+		return errors.New("enter an HTTPS API base URL")
 	}
 	return nil
 }
@@ -614,12 +606,10 @@ func LoadUpstreamGroupModelTest(id int, modelID string) (model.Channel, string, 
 		APIKey   string
 		BaseURL  string
 		Protocol string
-		Source   string
 		Snapshot string
 	}
 	err := model.DB.Table("upstream_quote_groups AS grp").
-		Select("grp.api_key, grp.base_url, grp.protocol, ch.source, qv.snapshot").
-		Joins("JOIN upstream_quote_channels AS ch ON ch.id = grp.channel_id").
+		Select("grp.api_key, grp.base_url, grp.protocol, qv.snapshot").
 		Joins("JOIN upstream_quote_models AS qm ON qm.group_id = grp.id").
 		Joins("JOIN upstream_quote_versions AS qv ON qv.id = qm.quote_version AND qv.group_id = grp.id").
 		Where("grp.id = ? AND qm.model_id = ?", id, modelID).Take(&row).Error
@@ -632,7 +622,7 @@ func LoadUpstreamGroupModelTest(id int, modelID string) (model.Channel, string, 
 	if row.APIKey == "" || row.BaseURL == "" {
 		return channel, "", "", errors.New("Save the upstream API key and base URL before testing.")
 	}
-	if err := validateUpstreamGroupBaseURL(row.BaseURL, row.Source); err != nil {
+	if err := validateUpstreamGroupBaseURL(row.BaseURL); err != nil {
 		return channel, "", "", err
 	}
 	var quote UpstreamQuote

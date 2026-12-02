@@ -346,3 +346,23 @@ func TestSaveUpstreamImportRepairsExistingAnthropicGroup(t *testing.T) {
 	require.Equal(t, 2, groups[0].Revision)
 	require.Equal(t, "openai", groups[1].Protocol, "the mixed group still retains its previously imported OpenAI quote")
 }
+
+func TestValidateUpstreamGroupBaseURL(t *testing.T) {
+	for _, base := range []string{
+		"https://www.string.ink",
+		"https://ai.qpcmqam.cn/v1",
+		"https://example.com/custom/path",
+	} {
+		require.NoError(t, validateUpstreamGroupBaseURL(base), base)
+	}
+	for _, base := range []string{
+		"http://www.string.ink",
+		"https://www.string.ink:8080",
+		"https://www.string.ink?key=1",
+		"https://user:pass@www.string.ink",
+		"https://",
+		"not-a-url",
+	} {
+		require.Error(t, validateUpstreamGroupBaseURL(base), base)
+	}
+}
