@@ -1291,20 +1291,23 @@ function GroupSettings({
   const client = useQueryClient()
   const [form, setForm] = useState(() => groupFormValues(group))
   const [historic, setHistoric] = useState(0)
-  const [confirmedRevision, setConfirmedRevision] = useState<number>()
+  const [quoteUpdateRevision, setQuoteUpdateRevision] = useState<number>()
   if (form.revision !== group.revision) {
-    if (group.revision === confirmedRevision) {
+    if (group.revision === quoteUpdateRevision) {
       setForm({ ...form, revision: group.revision })
     } else {
       setForm(groupFormValues(group))
       setHistoric(0)
     }
-    setConfirmedRevision(undefined)
+    setQuoteUpdateRevision(undefined)
   }
   const { name, sales, key, base, protocol, mark, rates } = form
   const quotes = group.quotes ?? []
   const pendingQuoteCount = quotes.filter(
     ({ quote }) => !quote.confirmed || !quote.usage_verified
+  ).length
+  const revocableQuoteCount = quotes.filter(
+    ({ quote }) => quote.confirmed || quote.usage_verified
   ).length
   const finalMode =
     group.upstream_multiplier != null || group.final_multiplier != null
@@ -1372,11 +1375,19 @@ function GroupSettings({
       if ('response' in error) void refresh()
     },
   })
-  const confirmAll = useMutation({
-    mutationFn: (revision: number) =>
-      request('post', '/groups/' + group.id + '/quotes/confirm', { revision }),
-    onSuccess: async (_, revision) => {
-      setConfirmedRevision(revision + 1)
+  const updateQuoteConfirmations = useMutation({
+    mutationFn: ({
+      revision,
+      confirmed,
+    }: {
+      revision: number
+      confirmed: boolean
+    }) => {
+      const action = confirmed ? 'confirm' : 'unconfirm'
+      return request('post', `/groups/${group.id}/quotes/${action}`, { revision })
+    },
+    onSuccess: async (_, { revision }) => {
+      setQuoteUpdateRevision(revision + 1)
       await refresh()
       toast.success(t('Saved successfully'))
     },
@@ -1384,9 +1395,18 @@ function GroupSettings({
       if (isAxiosError(error) && error.response?.status === 409) return refresh()
     },
   })
-  const confirmationError = isAxiosError<Envelope<unknown>>(confirmAll.error)
-    ? confirmAll.error.response?.data?.message || confirmAll.error.message
-    : confirmAll.error?.message
+  const quoteConfirmationError = updateQuoteConfirmations.error
+  const confirmationError = isAxiosError<Envelope<unknown>>(
+    quoteConfirmationError
+  )
+    ? quoteConfirmationError.response?.data?.message ||
+      quoteConfirmationError.message
+    : quoteConfirmationError?.message
+  const isUpdatingQuotes = updateQuoteConfirmations.isPending
+  const isConfirming =
+    isUpdatingQuotes && updateQuoteConfirmations.variables?.confirmed
+  const isUnconfirming =
+    isUpdatingQuotes && !updateQuoteConfirmations.variables?.confirmed
   const costMultiplier = group.upstream_multiplier
   const latestQuoteImport = quotes.reduce(
     (latest, item) => Math.max(latest, item.last_seen_import),
@@ -1407,7 +1427,7 @@ function GroupSettings({
       item.upstream_multiplier == null ||
       !isValidSaleMultiplier(item.upstream_multiplier)
   ).length
-  const busy = save.isPending || listing.isPending || confirmAll.isPending
+  const busy = save.isPending || listing.isPending || isUpdatingQuotes
   const blockedQuote = quotes.find(
     (item) =>
       !item.sale &&
@@ -1641,17 +1661,41 @@ function GroupSettings({
           name={group.name}
           actions={
             <div className='flex flex-col items-start gap-2'>
-              <Button
-                type='button'
-                size='sm'
-                disabled={busy || pendingQuoteCount === 0}
-                onClick={() => confirmAll.mutate(group.revision)}
-              >
-                {confirmAll.isPending ? t('Saving...') : t('Confirm all quotes')}
-                {!confirmAll.isPending &&
-                  pendingQuoteCount > 0 &&
-                  ` (${pendingQuoteCount})`}
-              </Button>
+              <div className='flex flex-wrap gap-2'>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='outline'
+                  disabled={busy || revocableQuoteCount === 0}
+                  onClick={() =>
+                    updateQuoteConfirmations.mutate({
+                      revision: group.revision,
+                      confirmed: false,
+                    })
+                  }
+                >
+                  {isUnconfirming ? t('Saving...') : t('Unconfirm all quotes')}
+                  {!isUnconfirming &&
+                    revocableQuoteCount > 0 &&
+                    ` (${revocableQuoteCount})`}
+                </Button>
+                <Button
+                  type='button'
+                  size='sm'
+                  disabled={busy || pendingQuoteCount === 0}
+                  onClick={() =>
+                    updateQuoteConfirmations.mutate({
+                      revision: group.revision,
+                      confirmed: true,
+                    })
+                  }
+                >
+                  {isConfirming ? t('Saving...') : t('Confirm all quotes')}
+                  {!isConfirming &&
+                    pendingQuoteCount > 0 &&
+                    ` (${pendingQuoteCount})`}
+                </Button>
+              </div>
               {confirmationError && (
                 <p className='text-destructive text-sm' role='alert'>
                   {t(confirmationError, { defaultValue: confirmationError })}
@@ -1672,7 +1716,7 @@ function GroupSettings({
             }
             credit={group.credit_cost}
             importedAt={importedAt}
-            isConfirming={confirmAll.isPending}
+            isUpdatingQuotes={isUpdatingQuotes}
             onSaved={refresh}
           />
         </GroupQuotesDialog>
@@ -1750,7 +1794,7 @@ function SavedGroupQuotes(props: {
   saleMultipliers?: SaleMultiplier[]
   credit: number
   importedAt: number
-  isConfirming: boolean
+  isUpdatingQuotes: boolean
   onSaved: () => Promise<void>
 }) {
   const { t } = useTranslation()
@@ -1858,7 +1902,7 @@ function SavedGroupQuotes(props: {
                 <QuoteEditorDialog
                   group={props.group}
                   quote={item.quote}
-                  disabled={props.isConfirming}
+                  disabled={props.isUpdatingQuotes}
                   onSaved={props.onSaved}
                 />
                 {item.last_seen_import < props.importedAt && (

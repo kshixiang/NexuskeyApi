@@ -93,11 +93,19 @@ func SaveUpstreamModelQuote(c *gin.Context) {
 }
 
 func ConfirmUpstreamModelQuotes(c *gin.Context) {
+	setUpstreamModelQuotesConfirmation(c, true)
+}
+
+func UnconfirmUpstreamModelQuotes(c *gin.Context) {
+	setUpstreamModelQuotesConfirmation(c, false)
+}
+
+func setUpstreamModelQuotesConfirmation(c *gin.Context, confirmed bool) {
 	var input struct {
 		Revision int `json:"revision"`
 	}
 	if id := upstreamQuoteID(c); id > 0 && upstreamQuoteBody(c, &input) {
-		upstreamQuoteResult(c, nil, service.ConfirmUpstreamModelQuotes(id, input.Revision))
+		upstreamQuoteResult(c, nil, service.SetUpstreamModelQuotesConfirmation(id, input.Revision, confirmed))
 	}
 }
 

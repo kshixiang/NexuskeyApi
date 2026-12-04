@@ -405,7 +405,7 @@ func SaveUpstreamModelQuote(groupID, revision int, quote UpstreamQuote) error {
 	})
 }
 
-func ConfirmUpstreamModelQuotes(groupID, revision int) error {
+func SetUpstreamModelQuotesConfirmation(groupID, revision int, confirmed bool) error {
 	return model.DB.Transaction(func(tx *gorm.DB) error {
 		if err := updateUpstreamDraft(tx, groupID, revision, map[string]any{}); err != nil {
 			return err
@@ -416,11 +416,11 @@ func ConfirmUpstreamModelQuotes(groupID, revision int) error {
 		}
 		for _, item := range quotes {
 			quote := item.Quote
-			if quote.Confirmed && quote.UsageVerified {
+			if quote.Confirmed == confirmed && quote.UsageVerified == confirmed {
 				continue
 			}
-			quote.Confirmed = true
-			quote.UsageVerified = true
+			quote.Confirmed = confirmed
+			quote.UsageVerified = confirmed
 			if err := storeUpstreamQuote(tx, groupID, item.LastSeen, quote); err != nil {
 				return err
 			}
