@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
@@ -30,6 +31,14 @@ func GetUserGroups(c *gin.Context) {
 	userGroup, _ = model.GetUserGroup(userId, false)
 	published := model.PublishedUpstreamGroups()
 	userUsableGroups := service.GetUserUsableGroupsWithPublished(userGroup, published)
+	var publishedMultipliers map[string][]float64
+	if len(published) > 0 {
+		var err error
+		publishedMultipliers, err = service.PublishedUpstreamGroupMultipliers()
+		if err != nil {
+			common.SysError("failed to load published group multipliers: " + err.Error())
+		}
+	}
 	for groupName, _ := range ratio_setting.GetGroupRatioCopy() {
 		// UserUsableGroups contains the groups that the user can use
 		if desc, ok := userUsableGroups[groupName]; ok {
@@ -45,7 +54,14 @@ func GetUserGroups(c *gin.Context) {
 			if final := published[key].FinalMultiplier; final != nil {
 				ratio = *final
 			}
-			usableGroups[key] = map[string]interface{}{"ratio": ratio, "desc": name}
+			group := map[string]interface{}{"ratio": ratio, "desc": name}
+			if rates := publishedMultipliers[key]; len(rates) > 0 {
+				group["published_multipliers"] = rates
+				if len(rates) == 1 {
+					group["ratio"] = rates[0]
+				}
+			}
+			usableGroups[key] = group
 		}
 	}
 	if _, ok := userUsableGroups["auto"]; ok {

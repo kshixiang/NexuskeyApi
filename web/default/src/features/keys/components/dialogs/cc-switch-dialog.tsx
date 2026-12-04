@@ -21,6 +21,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
+import { getUserGroups } from '@/lib/api'
 import { formatDateTimeStr } from '@/lib/format'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { Button } from '@/components/ui/button'
@@ -157,9 +158,24 @@ export function CCSwitchDialog(props: Props) {
 
   const token = props.token
   const group = token?.group?.trim() || userGroup?.trim()
-  const groupName = group === 'auto' ? t('Auto') : group || t('User Group')
+  const saleGroup = group?.startsWith('upstream-sale-') ? group : undefined
+  const { data: groupsData, isPending: groupsPending } = useQuery({
+    queryKey: ['user-groups'],
+    queryFn: getUserGroups,
+    staleTime: 5 * 60 * 1000,
+    enabled: props.open && Boolean(saleGroup),
+  })
+  const saleGroupName =
+    saleGroup && groupsData?.success
+      ? groupsData.data?.[saleGroup]?.desc?.trim()
+      : undefined
+  const groupName =
+    group === 'auto' ? t('Auto') : saleGroupName || group || t('User Group')
   const defaultName = `${groupName} ${openedAt}`
   const name = customName ?? defaultName
+  const waitingForDefaultName = Boolean(
+    saleGroup && groupsPending && customName === undefined
+  )
 
   // eslint-disable-next-line @tanstack/query/exhaustive-deps -- The token ID scopes the query without exposing the secret in the cache key.
   const { data: availableModels } = useQuery({
@@ -318,6 +334,7 @@ export function CCSwitchDialog(props: Props) {
               <Button
                 variant='outline'
                 size='sm'
+                disabled={waitingForDefaultName}
                 onClick={() => handleSubmit('models-file')}
               >
                 {t('Copy Configuration')}
@@ -330,7 +347,7 @@ export function CCSwitchDialog(props: Props) {
           <Button variant='outline' onClick={() => props.onOpenChange(false)}>
             {t('Cancel')}
           </Button>
-          <Button onClick={() => handleSubmit()}>
+          <Button disabled={waitingForDefaultName} onClick={() => handleSubmit()}>
             {app === 'codebuddy'
               ? t('Copy CC Switch JSON')
               : t('Open CC Switch')}

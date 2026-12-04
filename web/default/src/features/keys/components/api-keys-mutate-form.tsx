@@ -141,12 +141,19 @@ export function ApiKeysMutateForm({
   ])
   const groupsRaw = groupsData?.success ? groupsData.data || {} : {}
   const groups: ApiKeyGroupOption[] = Object.entries(groupsRaw).map(
-    ([key, info]) => ({
-      value: key,
-      label: key.startsWith('upstream-sale-') ? info.desc || key : key,
-      desc: key.startsWith('upstream-sale-') ? undefined : info.desc || key,
-      ratio: info.ratio,
-    })
+    ([key, info]) => {
+      const isSaleGroup = key.startsWith('upstream-sale-')
+      const rates = info.published_multipliers ?? []
+      return {
+        value: key,
+        label: isSaleGroup ? info.desc || key : key,
+        desc: isSaleGroup ? undefined : info.desc || key,
+        ratio:
+          rates.length > 1
+            ? `${rates[0]}–${rates[rates.length - 1]}`
+            : info.ratio,
+      }
+    }
   )
 
   // Keep the automatic option available once the group list has loaded.

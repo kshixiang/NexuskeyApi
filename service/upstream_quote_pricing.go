@@ -491,6 +491,12 @@ func upstreamTokenExpression(tiers []UpstreamTier, factor float64, protocol stri
 	return expression, nil
 }
 
+func upstreamQuoteRequiresResponses(quote UpstreamQuote) bool {
+	return quote.Kind == "token" && slices.ContainsFunc(quote.Tiers, func(tier UpstreamTier) bool {
+		return tier.CacheWrite != nil && *tier.CacheWrite > 0 || tier.Cache1h != nil && *tier.Cache1h > 0
+	})
+}
+
 func upstreamSalePrice(group model.UpstreamQuoteGroup, quote UpstreamQuote, multiplier float64) (model.UpstreamSaleModel, error) {
 	result := model.UpstreamSaleModel{ModelName: quote.LocalModel, UpstreamName: quote.ModelID}
 	if result.ModelName == "" {
@@ -507,29 +513,26 @@ func upstreamSalePrice(group model.UpstreamQuoteGroup, quote UpstreamQuote, mult
 		return result, err
 	}
 	factor = multiplyUpstreamAmount(factor, multiplier)
-	needsResponses := group.Protocol == "openai" && quote.Kind == "token" && slices.ContainsFunc(quote.Tiers, func(tier UpstreamTier) bool {
-		return tier.CacheWrite != nil && *tier.CacheWrite > 0 || tier.Cache1h != nil && *tier.Cache1h > 0
-	})
+	needsResponses := group.Protocol == "openai" && upstreamQuoteRequiresResponses(quote)
+	chatEndpoint := string(constant.EndpointTypeOpenAI)
+	responsesEndpoint := string(constant.EndpointTypeOpenAIResponse)
 	var endpoints []string
 	for _, endpoint := range quote.Endpoints {
-		// Separate OpenAI cache write usage is supported on the Responses path.
-		if needsResponses && endpoint == string(constant.EndpointTypeOpenAI) {
-			continue
-		}
-		if (group.Protocol == "openai" && (endpoint == string(constant.EndpointTypeOpenAI) || endpoint == string(constant.EndpointTypeOpenAIResponse))) ||
+		if (group.Protocol == "openai" && (endpoint == chatEndpoint || endpoint == responsesEndpoint)) ||
 			(group.Protocol == "anthropic" && endpoint == string(constant.EndpointTypeAnthropic)) {
 			endpoints = append(endpoints, endpoint)
 		} else {
 			return result, errors.New("the quoted endpoint does not match the group's API protocol")
 		}
 	}
+	if needsResponses && !slices.Contains(endpoints, responsesEndpoint) {
+		return result, errors.New("OpenAI cache write pricing requires the Responses endpoint")
+	}
 	if len(endpoints) == 0 {
-		if needsResponses {
-			return result, errors.New("OpenAI cache write pricing requires the Responses endpoint")
-		}
 		return result, errors.New("select a supported API endpoint")
 	}
 	result.Endpoints = strings.Join(endpoints, ",")
+	result.ChatViaResponses = needsResponses && slices.Contains(endpoints, chatEndpoint)
 	if quote.Kind == "fixed" {
 		if quote.FixedPrice == nil || !validUpstreamAmount(*quote.FixedPrice) || !validUpstreamAmount(*quote.FixedPrice*factor) {
 			return result, errors.New("missing or invalid per-call price")

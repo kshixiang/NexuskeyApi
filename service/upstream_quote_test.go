@@ -106,12 +106,17 @@ func TestStringQuoteModelMultipliers(t *testing.T) {
 			quote.Unit = "usd"
 			if index == 0 {
 				quote.Kind = "token"
-				quote.Tiers = []UpstreamTier{{Input: common.GetPointer(cost), Output: common.GetPointer(8.0)}}
+				quote.Tiers = []UpstreamTier{{
+					Input: common.GetPointer(cost), Output: common.GetPointer(8.0),
+					CacheWrite: common.GetPointer(4.0), Cache1h: common.GetPointer(4.0),
+				}}
+				quote.Endpoints = []string{"openai", "openai-response"}
+				require.EqualValues(t, "openai-response", upstreamModelTestEndpoint("openai", quote))
 			} else {
 				quote.Kind = "fixed"
 				quote.FixedPrice = common.GetPointer(cost)
+				quote.Endpoints = []string{"openai"}
 			}
-			quote.Endpoints = []string{"openai"}
 			quote.Confirmed, quote.UsageVerified = true, true
 			require.NoError(t, SaveUpstreamModelQuote(group.ID, group.Revision+index, quote))
 		}
@@ -141,6 +146,9 @@ func TestStringQuoteModelMultipliers(t *testing.T) {
 		channels, err := ListUpstreamQuoteChannels()
 		require.NoError(t, err)
 		require.Equal(t, []float64{0.3, 2}, channels[0].Groups[0].PublishedMultipliers)
+		publishedMultipliers, err := PublishedUpstreamGroupMultipliers()
+		require.NoError(t, err)
+		require.Equal(t, []float64{0.3, 2}, publishedMultipliers[model.UpstreamSaleGroupKey(group.ID)])
 
 		incompleteRates := rates[:1]
 		config.Revision, config.SaleMultipliers = published.Revision, &incompleteRates
@@ -160,9 +168,12 @@ func TestStringQuoteModelMultipliers(t *testing.T) {
 		require.NotNil(t, tokenRoute)
 		require.NotEqual(t, published.ActiveVersion, tokenRoute.Version)
 		require.Equal(t, common.GetPointer(0.3), tokenRoute.FinalMultiplier)
-		amount, _, err = billingexpr.RunExpr(tokenRoute.Expression, billingexpr.TokenParams{P: 1e6})
+		require.True(t, tokenRoute.ChatViaResponses)
+		require.True(t, UpstreamEndpointAllowed("/v1/chat/completions", tokenRoute))
+		require.True(t, UpstreamEndpointAllowed("/v1/responses", tokenRoute))
+		amount, _, err = billingexpr.RunExpr(tokenRoute.Expression, billingexpr.TokenParams{P: 1e6, CC: 1e6})
 		require.NoError(t, err)
-		require.InDelta(t, 3, amount/1e6, 1e-9)
+		require.InDelta(t, 9, amount/1e6, 1e-9)
 
 		route, err := model.ResolveUpstreamSaleRoute(saleGroup, quotes[1].ModelID)
 		require.NoError(t, err)
@@ -170,6 +181,7 @@ func TestStringQuoteModelMultipliers(t *testing.T) {
 		require.Equal(t, tokenRoute.Version, route.Version)
 		require.Equal(t, common.GetPointer(2.0), route.FinalMultiplier)
 		require.InDelta(t, 20, route.FixedPrice, 1e-9)
+		require.False(t, route.ChatViaResponses)
 	})
 }
 

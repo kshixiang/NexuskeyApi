@@ -436,15 +436,7 @@ func publishedUpstreamQuoteGroups(tx *gorm.DB) *gorm.DB {
 		Where("ch.status = ?", common.ChannelStatusEnabled)
 }
 
-func ListUpstreamQuoteChannels() ([]UpstreamChannelView, error) {
-	var channels []model.UpstreamQuoteChannel
-	if err := model.DB.Order("id").Find(&channels).Error; err != nil {
-		return nil, err
-	}
-	var groups []model.UpstreamQuoteGroup
-	if err := model.DB.Omit("api_key").Order("id").Find(&groups).Error; err != nil {
-		return nil, err
-	}
+func PublishedUpstreamGroupMultipliers() (map[string][]float64, error) {
 	var publishedRows []struct {
 		GroupID         int
 		Markup          float64
@@ -454,11 +446,11 @@ func ListUpstreamQuoteChannels() ([]UpstreamChannelView, error) {
 	if err := publishedUpstreamQuoteGroups(model.DB).
 		Select("grp.id AS group_id, ver.markup, COALESCE(sale.final_multiplier, ver.final_multiplier) AS final_multiplier, quote.snapshot").
 		Joins("LEFT JOIN upstream_sale_models AS sale ON sale.version_id = ver.id").
-		Joins("LEFT JOIN upstream_quote_versions AS quote ON quote.id = sale.quote_version").
+		Joins("LEFT JOIN upstream_quote_versions AS quote ON quote.id = sale.quote_version AND sale.final_multiplier IS NULL AND ver.final_multiplier IS NULL").
 		Scan(&publishedRows).Error; err != nil {
 		return nil, err
 	}
-	publishedMultipliers := make(map[int][]float64)
+	publishedMultipliers := make(map[string][]float64)
 	for _, row := range publishedRows {
 		rate := row.Markup
 		if row.FinalMultiplier != nil {
@@ -473,9 +465,29 @@ func ListUpstreamQuoteChannels() ([]UpstreamChannelView, error) {
 				rate = multiplyUpstreamAmount(rate, *applied)
 			}
 		}
-		if !slices.Contains(publishedMultipliers[row.GroupID], rate) {
-			publishedMultipliers[row.GroupID] = append(publishedMultipliers[row.GroupID], rate)
+		group := model.UpstreamSaleGroupKey(row.GroupID)
+		if !slices.Contains(publishedMultipliers[group], rate) {
+			publishedMultipliers[group] = append(publishedMultipliers[group], rate)
 		}
+	}
+	for _, rates := range publishedMultipliers {
+		slices.Sort(rates)
+	}
+	return publishedMultipliers, nil
+}
+
+func ListUpstreamQuoteChannels() ([]UpstreamChannelView, error) {
+	var channels []model.UpstreamQuoteChannel
+	if err := model.DB.Order("id").Find(&channels).Error; err != nil {
+		return nil, err
+	}
+	var groups []model.UpstreamQuoteGroup
+	if err := model.DB.Omit("api_key").Order("id").Find(&groups).Error; err != nil {
+		return nil, err
+	}
+	publishedMultipliers, err := PublishedUpstreamGroupMultipliers()
+	if err != nil {
+		return nil, err
 	}
 	var rows []struct {
 		GroupID        int
@@ -507,8 +519,7 @@ func ListUpstreamQuoteChannels() ([]UpstreamChannelView, error) {
 	}
 	byChannel := make(map[int][]model.UpstreamQuoteGroup)
 	for _, group := range groups {
-		group.PublishedMultipliers, group.Published = publishedMultipliers[group.ID]
-		slices.Sort(group.PublishedMultipliers)
+		group.PublishedMultipliers, group.Published = publishedMultipliers[model.UpstreamSaleGroupKey(group.ID)]
 		group.UpstreamMultiplier = multipliers[group.ID].common()
 		group.UpstreamMultipliers = modelMultipliers[group.ID]
 		slices.Sort(group.UpstreamMultipliers)
@@ -655,6 +666,12 @@ func upstreamModelTestEndpoint(protocol string, quote UpstreamQuote) constant.En
 	}
 	if quote.Kind == "image" {
 		return constant.EndpointTypeImageGeneration
+	}
+	if upstreamQuoteRequiresResponses(quote) {
+		if slices.Contains(quote.Endpoints, string(constant.EndpointTypeOpenAIResponse)) {
+			return constant.EndpointTypeOpenAIResponse
+		}
+		return ""
 	}
 	for _, endpoint := range quote.Endpoints {
 		switch constant.EndpointType(endpoint) {

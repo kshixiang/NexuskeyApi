@@ -261,6 +261,16 @@ type InputTokenDetails struct {
 	ImageTokens          int  `json:"image_tokens"`
 }
 
+func (u *Usage) SetResponsesCacheUsage(details *InputTokenDetails) {
+	if details == nil {
+		return
+	}
+	u.PromptTokensDetails.CachedTokens = details.CachedTokens
+	if details.CacheWriteTokens != nil {
+		u.PromptTokensDetails.CachedCreationTokens = *details.CacheWriteTokens
+	}
+}
+
 type OutputTokenDetails struct {
 	TextTokens      int `json:"text_tokens"`
 	AudioTokens     int `json:"audio_tokens"`

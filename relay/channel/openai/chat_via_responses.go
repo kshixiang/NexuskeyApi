@@ -464,10 +464,11 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 					} else {
 						usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 					}
-					if streamResp.Response.Usage.InputTokensDetails != nil {
-						usage.PromptTokensDetails.CachedTokens = streamResp.Response.Usage.InputTokensDetails.CachedTokens
-						usage.PromptTokensDetails.ImageTokens = streamResp.Response.Usage.InputTokensDetails.ImageTokens
-						usage.PromptTokensDetails.AudioTokens = streamResp.Response.Usage.InputTokensDetails.AudioTokens
+					details := streamResp.Response.Usage.InputTokensDetails
+					usage.SetResponsesCacheUsage(details)
+					if details != nil {
+						usage.PromptTokensDetails.ImageTokens = details.ImageTokens
+						usage.PromptTokensDetails.AudioTokens = details.AudioTokens
 					}
 					if streamResp.Response.Usage.CompletionTokenDetails.ReasoningTokens != 0 {
 						usage.CompletionTokenDetails.ReasoningTokens = streamResp.Response.Usage.CompletionTokenDetails.ReasoningTokens

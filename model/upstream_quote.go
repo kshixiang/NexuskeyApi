@@ -115,29 +115,31 @@ type UpstreamSaleVersion struct {
 }
 
 type UpstreamSaleModel struct {
-	ID              int      `json:"id"`
-	VersionID       int      `json:"version_id" gorm:"uniqueIndex:idx_upstream_sale_model;not null"`
-	ModelName       string   `json:"model_name" gorm:"size:191;uniqueIndex:idx_upstream_sale_model;not null"`
-	UpstreamName    string   `json:"upstream_name"`
-	QuoteVersion    int      `json:"quote_version"`
-	Expression      string   `json:"expression" gorm:"type:text"`
-	FixedPrice      float64  `json:"fixed_price"`
-	Fixed           bool     `json:"fixed"`
-	FinalMultiplier *float64 `json:"final_multiplier,omitempty"`
-	Endpoints       string   `json:"endpoints"`
+	ID               int      `json:"id"`
+	VersionID        int      `json:"version_id" gorm:"uniqueIndex:idx_upstream_sale_model;not null"`
+	ModelName        string   `json:"model_name" gorm:"size:191;uniqueIndex:idx_upstream_sale_model;not null"`
+	UpstreamName     string   `json:"upstream_name"`
+	QuoteVersion     int      `json:"quote_version"`
+	Expression       string   `json:"expression" gorm:"type:text"`
+	FixedPrice       float64  `json:"fixed_price"`
+	Fixed            bool     `json:"fixed"`
+	FinalMultiplier  *float64 `json:"final_multiplier,omitempty"`
+	Endpoints        string   `json:"endpoints"`
+	ChatViaResponses bool     `json:"chat_via_responses,omitempty" gorm:"not null;default:false"`
 }
 
 type UpstreamSaleRoute struct {
-	Channel         Channel
-	Group           string
-	SalesName       string
-	FinalMultiplier *float64
-	Version         int
-	QuoteVersion    int
-	Expression      string
-	FixedPrice      float64
-	Fixed           bool
-	Endpoints       string
+	Channel          Channel
+	Group            string
+	SalesName        string
+	FinalMultiplier  *float64
+	Version          int
+	QuoteVersion     int
+	Expression       string
+	FixedPrice       float64
+	Fixed            bool
+	Endpoints        string
+	ChatViaResponses bool
 }
 
 const upstreamGroupPrefix = "upstream-sale-"
@@ -175,10 +177,11 @@ func ResolveUpstreamSaleRoute(group, modelName string) (*UpstreamSaleRoute, erro
 		FinalMultiplier       *float64
 		Fixed                 bool
 		FixedPrice            float64
+		ChatViaResponses      bool
 	}
 	result := activeUpstreamSaleModels().Where("grp.id = ? AND sale.model_name = ?", id, modelName).
 		Select("ch.*, grp.sales_name, COALESCE(sale.final_multiplier, ver.final_multiplier) AS final_multiplier, ver.id AS version, " +
-			"sale.model_name, sale.quote_version, sale.expression, sale.endpoints, sale.fixed, sale.fixed_price").Limit(1).Scan(&row)
+			"sale.model_name, sale.quote_version, sale.expression, sale.endpoints, sale.fixed, sale.fixed_price, sale.chat_via_responses").Limit(1).Scan(&row)
 	if result.Error != nil || result.RowsAffected == 0 || row.Group != group || row.ModelName != modelName || row.Key == "" {
 		return nil, result.Error
 	}
@@ -186,6 +189,7 @@ func ResolveUpstreamSaleRoute(group, modelName string) (*UpstreamSaleRoute, erro
 		Channel: row.Channel, Group: group, SalesName: row.SalesName, FinalMultiplier: row.FinalMultiplier,
 		Version: row.Version, QuoteVersion: row.QuoteVersion,
 		Expression: row.Expression, FixedPrice: row.FixedPrice, Fixed: row.Fixed, Endpoints: row.Endpoints,
+		ChatViaResponses: row.ChatViaResponses,
 	}, nil
 }
 
