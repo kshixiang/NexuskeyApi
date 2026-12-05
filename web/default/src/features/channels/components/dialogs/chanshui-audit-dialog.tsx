@@ -113,7 +113,17 @@ export function ChanshuiAuditDialog({
     setPollReady(false)
     setSelectedSections(SECTIONS)
     listChanshuiAudits(effectiveChannelId, 10)
-      .then((res) => setHistory(res.data || []))
+      .then((res) => {
+        const rows = res.data || []
+        setHistory(rows)
+        // Resume live polling for an unfinished audit left over from a
+        // previous session (e.g. the dialog was closed while it was running).
+        const pending = rows.find((r) => !TERMINAL_STATUSES.includes(r.status))
+        if (pending) {
+          setRecord(pending)
+          setPollReady(true)
+        }
+      })
       .catch(() => setHistory([]))
   }, [open, effectiveChannelId])
 

@@ -95,6 +95,8 @@ func main() {
 	go model.CleanupChannelTestHistory(30 * 24 * 3600)
 	// prune old chanshui audit rows (default 30 days)
 	go model.CleanupChanshuiAudits(30 * 24 * 3600)
+	// resume background polling for audits left running by a previous process
+	go service.ResumePendingChanshuiAudits()
 
 	// 热更新配置
 	go model.SyncOptions(common.SyncFrequency)

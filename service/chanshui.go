@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -198,7 +199,32 @@ func StartAudit(ctx context.Context, channelID int, modelName string, sections [
 	if err := model.InsertChanshuiAudit(record); err != nil {
 		return nil, err
 	}
+	// Keep polling in the background so the audit converges even when the
+	// admin closes the dialog (the dialog's timer is only for live feedback).
+	go pollChanshuiInBackground(record.Id)
 	return record, nil
+}
+
+// pollChanshuiInBackground drives an audit to a terminal state independently
+// of any open browser dialog. It stops on terminal status or after a hard
+// cap so a stuck upstream cannot spin forever.
+func pollChanshuiInBackground(recordID int) {
+	deadline := time.Now().Add(15 * time.Minute)
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		record, err := PollAudit(context.Background(), recordID)
+		if err == nil && record != nil {
+			switch record.Status {
+			case "done", "partial", "cancelled", "expired", "failed":
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		<-ticker.C
+	}
 }
 
 var chanshuiPollFailures sync.Map
@@ -316,6 +342,18 @@ func extractTotalScore(verdictRaw string) float64 {
 		}
 	}
 	return 0
+}
+
+// ResumePendingChanshuiAudits restarts background polling for audits that were
+// still running before a restart. Called once at startup.
+func ResumePendingChanshuiAudits() {
+	ids, err := model.ListPendingChanshuiAuditIDs()
+	if err != nil {
+		return
+	}
+	for _, id := range ids {
+		go pollChanshuiInBackground(id)
+	}
 }
 
 func ListAudits(channelID, limit int) ([]model.ChanshuiAudit, error) {

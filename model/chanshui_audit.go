@@ -153,6 +153,16 @@ func sortGroupScores(scores []ChanshuiGroupScore) {
 	}
 }
 
+// ListPendingChanshuiAuditIDs returns audits that were still running when the
+// process last stopped, so their background polling can be resumed on startup.
+func ListPendingChanshuiAuditIDs() ([]int, error) {
+	var ids []int
+	err := DB.Model(&ChanshuiAudit{}).
+		Where("status IN ?", []string{"queued", "running"}).
+		Pluck("id", &ids).Error
+	return ids, err
+}
+
 func CleanupChanshuiAudits(maxAgeSeconds int64) {
 	if maxAgeSeconds <= 0 {
 		maxAgeSeconds = 30 * 24 * 3600
