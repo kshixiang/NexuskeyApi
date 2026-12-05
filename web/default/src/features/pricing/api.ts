@@ -28,3 +28,27 @@ export async function getPricing(): Promise<PricingData> {
   const res = await api.get('/api/pricing')
   return res.data
 }
+
+export interface ChanshuiScoreHistory {
+  created_at: number
+  score: number
+  sample_count: number
+}
+
+export interface ChanshuiModelScores {
+  group: string
+  model: string
+  current_score: number
+  history: ChanshuiScoreHistory[]
+}
+
+// Read-only audit scores for the model details page (login required).
+export async function getModelAuditScores(
+  group: string,
+  model: string
+): Promise<ChanshuiModelScores> {
+  const res = await api.get('/api/chanshui/public/scores', {
+    params: { group, model },
+  })
+  return res.data.data
+}
