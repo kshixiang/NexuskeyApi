@@ -190,6 +190,28 @@ func UpdateOption(c *gin.Context) {
 
 			return
 		}
+		if option.Value == "true" && common.RecaptchaCheckEnabled {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "无法同时启用 Turnstile 和 reCAPTCHA，请先关闭 reCAPTCHA！",
+			})
+			return
+		}
+	case "RecaptchaCheckEnabled":
+		if option.Value == "true" && common.RecaptchaSiteKey == "" {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "无法启用 reCAPTCHA 校验，请先填入 reCAPTCHA 校验相关配置信息！",
+			})
+			return
+		}
+		if option.Value == "true" && common.TurnstileCheckEnabled {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "无法同时启用 reCAPTCHA 和 Turnstile，请先关闭 Turnstile！",
+			})
+			return
+		}
 	case "TelegramOAuthEnabled":
 		if option.Value == "true" && common.TelegramBotToken == "" {
 			c.JSON(http.StatusOK, gin.H{

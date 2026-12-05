@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useAuthStore } from '@/stores/auth-store'
 import { useStatus } from '@/hooks/use-status'
+import type { CaptchaProvider } from '@/components/captcha'
 import { Main } from '@/components/layout'
 import {
   CardStaggerContainer,
@@ -39,10 +40,17 @@ export function Profile() {
   const permissions = useAuthStore((s) => s.auth.user?.permissions)
 
   const checkinEnabled = status?.checkin_enabled === true
-  const turnstileEnabled = !!(
+  const captchaProvider: CaptchaProvider =
     status?.turnstile_check && status?.turnstile_site_key
-  )
-  const turnstileSiteKey = status?.turnstile_site_key || ''
+      ? 'turnstile'
+      : status?.recaptcha_check && status?.recaptcha_site_key
+        ? 'recaptcha'
+        : 'none'
+  const captchaEnabled = captchaProvider !== 'none'
+  const captchaSiteKey =
+    captchaProvider === 'turnstile'
+      ? status?.turnstile_site_key || ''
+      : status?.recaptcha_site_key || ''
   const canConfigureSidebar = permissions?.sidebar_settings !== false
 
   return (
@@ -72,8 +80,9 @@ export function Profile() {
                 {checkinEnabled && (
                   <CheckinCalendarCard
                     checkinEnabled={checkinEnabled}
-                    turnstileEnabled={turnstileEnabled}
-                    turnstileSiteKey={turnstileSiteKey}
+                    captchaProvider={captchaProvider}
+                    captchaEnabled={captchaEnabled}
+                    captchaSiteKey={captchaSiteKey}
                   />
                 )}
                 {canConfigureSidebar && <SidebarModulesCard />}

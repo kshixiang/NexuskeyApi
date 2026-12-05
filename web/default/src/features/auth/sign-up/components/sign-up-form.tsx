@@ -50,14 +50,14 @@ import {
 } from '@/components/ui/input-group'
 import { Label } from '@/components/ui/label'
 import { PasswordInput } from '@/components/password-input'
-import { Turnstile } from '@/components/turnstile'
+import { Captcha } from '@/components/captcha'
 import { register, wechatLoginByCode } from '@/features/auth/api'
 import { LegalConsent } from '@/features/auth/components/legal-consent'
 import { OAuthProviders } from '@/features/auth/components/oauth-providers'
 import { registerFormSchema } from '@/features/auth/constants'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
 import { useEmailVerification } from '@/features/auth/hooks/use-email-verification'
-import { useTurnstile } from '@/features/auth/hooks/use-turnstile'
+import { useCaptcha } from '@/features/auth/hooks/use-captcha'
 import { getAffiliateCode } from '@/features/auth/lib/storage'
 
 export function SignUpForm({
@@ -75,15 +75,16 @@ export function SignUpForm({
 
   const { status } = useStatus()
   const {
-    isTurnstileEnabled,
-    turnstileSiteKey,
-    turnstileToken,
-    setTurnstileToken,
-    validateTurnstile,
-  } = useTurnstile()
-  const handleTurnstileExpire = useCallback(() => {
-    setTurnstileToken('')
-  }, [setTurnstileToken])
+    captchaProvider,
+    isCaptchaEnabled,
+    captchaSiteKey,
+    captchaToken,
+    setCaptchaToken,
+    validateCaptcha,
+  } = useCaptcha()
+  const handleCaptchaExpire = useCallback(() => {
+    setCaptchaToken('')
+  }, [setCaptchaToken])
   const { redirectToLogin, handleLoginSuccess } = useAuthRedirect()
   const {
     isSending: isSendingCode,
@@ -91,8 +92,8 @@ export function SignUpForm({
     isActive,
     sendCode,
   } = useEmailVerification({
-    turnstileToken,
-    validateTurnstile,
+    captchaToken,
+    validateCaptcha,
   })
 
   const form = useForm<z.infer<typeof registerFormSchema>>({
@@ -156,7 +157,7 @@ export function SignUpForm({
       }
     }
 
-    if (!validateTurnstile()) return
+    if (!validateCaptcha()) return
 
     setIsLoading(true)
     try {
@@ -166,7 +167,7 @@ export function SignUpForm({
         email: data.email || undefined,
         verification_code: verificationCode || undefined,
         aff: getAffiliateCode(),
-        turnstile: turnstileToken,
+        turnstile: captchaToken,
       })
 
       if (res?.success) {
@@ -380,12 +381,13 @@ export function SignUpForm({
           </>
         )}
 
-        {isTurnstileEnabled && (
+        {isCaptchaEnabled && (
           <div className='mt-2'>
-            <Turnstile
-              siteKey={turnstileSiteKey}
-              onVerify={setTurnstileToken}
-              onExpire={handleTurnstileExpire}
+            <Captcha
+              provider={captchaProvider}
+              siteKey={captchaSiteKey}
+              onVerify={setCaptchaToken}
+              onExpire={handleCaptchaExpire}
             />
           </div>
         )}

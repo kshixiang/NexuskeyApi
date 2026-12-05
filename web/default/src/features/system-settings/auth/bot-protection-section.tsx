@@ -40,6 +40,9 @@ const botProtectionSchema = z.object({
   TurnstileCheckEnabled: z.boolean(),
   TurnstileSiteKey: z.string().optional(),
   TurnstileSecretKey: z.string().optional(),
+  RecaptchaCheckEnabled: z.boolean(),
+  RecaptchaSiteKey: z.string().optional(),
+  RecaptchaSecretKey: z.string().optional(),
 })
 
 type BotProtectionFormValues = z.infer<typeof botProtectionSchema>
@@ -77,9 +80,7 @@ export function BotProtectionSection({
   return (
     <SettingsSection
       title={t('Bot Protection')}
-      description={t(
-        'Protect login and registration with Cloudflare Turnstile'
-      )}
+      description={t('Protect login and registration with a captcha provider')}
     >
       <Form {...form}>
         <form
@@ -87,6 +88,10 @@ export function BotProtectionSection({
           className='space-y-6'
           autoComplete='off'
         >
+          <div className='text-muted-foreground text-sm'>
+            {t('Only one captcha provider can be enabled at a time.')}
+          </div>
+
           <FormField
             control={form.control}
             name='TurnstileCheckEnabled'
@@ -105,7 +110,14 @@ export function BotProtectionSection({
                 <FormControl>
                   <Switch
                     checked={field.value}
-                    onCheckedChange={field.onChange}
+                    onCheckedChange={(checked) => {
+                      field.onChange(checked)
+                      if (checked) {
+                        form.setValue('RecaptchaCheckEnabled', false, {
+                          shouldDirty: true,
+                        })
+                      }
+                    }}
                   />
                 </FormControl>
               </FormItem>
@@ -140,6 +152,75 @@ export function BotProtectionSection({
                   <Input
                     type='password'
                     placeholder={t('Your Turnstile secret key')}
+                    autoComplete='new-password'
+                    {...field}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name='RecaptchaCheckEnabled'
+            render={({ field }) => (
+              <FormItem className='flex flex-row items-center justify-between rounded-lg border p-4'>
+                <div className='space-y-0.5'>
+                  <FormLabel className='text-base'>
+                    {t('Enable reCAPTCHA')}
+                  </FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Protect login and registration with Google reCAPTCHA v2'
+                    )}
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={(checked) => {
+                      field.onChange(checked)
+                      if (checked) {
+                        form.setValue('TurnstileCheckEnabled', false, {
+                          shouldDirty: true,
+                        })
+                      }
+                    }}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name='RecaptchaSiteKey'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Site Key')}</FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder={t('Your reCAPTCHA site key')}
+                    autoComplete='off'
+                    {...field}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name='RecaptchaSecretKey'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Secret Key')}</FormLabel>
+                <FormControl>
+                  <Input
+                    type='password'
+                    placeholder={t('Your reCAPTCHA secret key')}
                     autoComplete='new-password'
                     {...field}
                   />

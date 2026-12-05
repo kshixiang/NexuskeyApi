@@ -111,13 +111,16 @@ const AUTH_SECTIONS = [
   {
     id: 'bot-protection',
     titleKey: 'Bot Protection',
-    descriptionKey: 'Protect login and registration with Cloudflare Turnstile',
+    descriptionKey: 'Protect login and registration with a captcha provider',
     build: (settings: AuthSettings) => (
       <BotProtectionSection
         defaultValues={{
           TurnstileCheckEnabled: settings.TurnstileCheckEnabled,
           TurnstileSiteKey: settings.TurnstileSiteKey,
           TurnstileSecretKey: settings.TurnstileSecretKey,
+          RecaptchaCheckEnabled: settings.RecaptchaCheckEnabled,
+          RecaptchaSiteKey: settings.RecaptchaSiteKey,
+          RecaptchaSecretKey: settings.RecaptchaSecretKey,
         }}
       />
     ),
