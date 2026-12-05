@@ -363,3 +363,9 @@ func ListAudits(channelID, limit int) ([]model.ChanshuiAudit, error) {
 func ListGroupScores(group, modelName string, limit int) ([]model.ChanshuiGroupScore, error) {
 	return model.ListChanshuiGroupScores(group, modelName, limit)
 }
+
+// ListModelCards returns aggregated quality-test cards for every audited
+// (group, model) pair, newest audit first.
+func ListModelCards() ([]model.ChanshuiModelCard, error) {
+	return model.ListChanshuiModelCards()
+}

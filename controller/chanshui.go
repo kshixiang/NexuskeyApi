@@ -99,3 +99,10 @@ func chanshuiAuditResult(c *gin.Context, data any, err error) {
 	}
 	common.ApiSuccess(c, data)
 }
+
+// GetChanshuiModelCards returns one aggregated quality-test card per audited
+// (group, model) pair. Login-gated like the scores endpoint; no channel ids.
+func GetChanshuiModelCards(c *gin.Context) {
+	cards, err := service.ListModelCards()
+	chanshuiAuditResult(c, cards, err)
+}

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -153,6 +154,76 @@ func sortGroupScores(scores []ChanshuiGroupScore) {
 			scores[j], scores[j-1] = scores[j-1], scores[j]
 		}
 	}
+}
+
+// ChanshuiModelCard is one aggregated quality-test card for a (group, model)
+// pair: the latest score plus how often the model has been audited.
+type ChanshuiModelCard struct {
+	Group       string  `json:"group"`
+	Model       string  `json:"model"`
+	LatestScore float64 `json:"latest_score"`
+	BestScore   float64 `json:"best_score"`
+	AuditCount  int     `json:"audit_count"`
+	LastAuditAt int64   `json:"last_audit_at"`
+}
+
+// ListChanshuiModelCards aggregates every audited (group, model) pair into
+// card data. Only terminal audits count; channel identifiers never leave
+// the DB layer.
+func ListChanshuiModelCards() ([]ChanshuiModelCard, error) {
+	var rows []ChanshuiModelCard
+	// "group" is a reserved word: quote the alias for cross-DB scanning
+	// (GORM maps the alias back to the struct field transparently).
+	err := DB.Table("chanshui_audits").
+		Select("chanshui_audit_groups."+commonGroupCol+" AS "+commonGroupCol+", "+
+			"chanshui_audits.model AS model, "+
+			"MAX(chanshui_audits.total_score) AS best_score, "+
+			"COUNT(*) AS audit_count, "+
+			"MAX(chanshui_audits.created_at) AS last_audit_at").
+		Joins("JOIN chanshui_audit_groups ON chanshui_audit_groups.audit_id = chanshui_audits.id").
+		Where("chanshui_audits.status IN ?", []string{"done", "partial"}).
+		Group("chanshui_audit_groups." + commonGroupCol + ", chanshui_audits.model").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	// Latest score per pair cannot be expressed portably across SQLite/MySQL/PG
+	// (no window functions on MySQL 5.7), so resolve it with one follow-up
+	// query per distinct pair and stitch in Go.
+	if len(rows) == 0 {
+		return rows, nil
+	}
+	latest := map[string]float64{}
+	for _, row := range rows {
+		var top ChanshuiAudit
+		// The follow-up must filter by BOTH group and model — filtering by
+		// model alone would leak another group's latest score into this card.
+		err := DB.Table("chanshui_audits").
+			Select("chanshui_audits.total_score").
+			Joins("JOIN chanshui_audit_groups ON chanshui_audit_groups.audit_id = chanshui_audits.id").
+			Where("chanshui_audit_groups."+commonGroupCol+" = ?", row.Group).
+			Where("chanshui_audits.model = ?", row.Model).
+			Where("chanshui_audits.status IN ?", []string{"done", "partial"}).
+			Order("chanshui_audits.created_at DESC, chanshui_audits.id DESC").
+			Limit(1).
+			Scan(&top).Error
+		if err != nil {
+			continue
+		}
+		latest[row.Group+"\x00"+row.Model] = top.TotalScore
+	}
+	for i := range rows {
+		key := rows[i].Group + "\x00" + rows[i].Model
+		rows[i].LatestScore = latest[key]
+	}
+	// Best-effort ordering: newest audit first.
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].LastAuditAt != rows[j].LastAuditAt {
+			return rows[i].LastAuditAt > rows[j].LastAuditAt
+		}
+		return rows[i].Model < rows[j].Model
+	})
+	return rows, nil
 }
 
 // ListPendingChanshuiAuditIDs returns audits that were still running when the

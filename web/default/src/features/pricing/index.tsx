@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useCallback, useMemo, useState } from 'react'
+import { ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
   Select,
@@ -26,8 +27,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Button } from '@/components/ui/button'
 import { PublicLayout } from '@/components/layout'
 import { PageTransition } from '@/components/page-transition'
+import { useAuthStore } from '@/stores/auth-store'
 import {
   LoadingSkeleton,
   EmptyState,
@@ -37,6 +40,7 @@ import {
   ModelCardGrid,
   ModelDetailsDrawer,
 } from './components'
+import { ModelAuditCardsDialog } from './components/model-audit-cards-dialog'
 import { PricingVendorTabs } from './components/pricing-vendor-tabs'
 import { EXCLUDED_GROUPS, FILTER_ALL, VIEW_MODES } from './constants'
 import { useFilters } from './hooks/use-filters'
@@ -47,6 +51,8 @@ export function Pricing() {
   const [selectedModelName, setSelectedModelName] = useState<string | null>(
     null
   )
+  const [auditCardsOpen, setAuditCardsOpen] = useState(false)
+  const isLoggedIn = useAuthStore((s) => s.auth.user !== null)
 
   const {
     models,
@@ -204,11 +210,25 @@ export function Pricing() {
             <h1 className='text-2xl font-semibold tracking-tight'>
               {t('Model Pricing')}
             </h1>
-            <p className='text-muted-foreground text-sm'>
-              {t('This site currently has {{count}} models enabled', {
-                count: models?.length || 0,
-              })}
-            </p>
+            <div className='flex flex-wrap items-center gap-3'>
+              <p className='text-muted-foreground text-sm'>
+                {t('This site currently has {{count}} models enabled', {
+                  count: models?.length || 0,
+                })}
+              </p>
+              {isLoggedIn && (
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='h-8 gap-1.5 px-3 text-xs'
+                  onClick={() => setAuditCardsOpen(true)}
+                >
+                  <ShieldCheck className='size-3.5' />
+                  {t('Quality Tests')}
+                </Button>
+              )}
+            </div>
           </header>
 
           <div className='flex flex-col gap-4'>
@@ -316,6 +336,11 @@ export function Pricing() {
               showRechargePrice={showRechargePrice}
             />
           )}
+
+          <ModelAuditCardsDialog
+            open={auditCardsOpen}
+            onOpenChange={setAuditCardsOpen}
+          />
         </PageTransition>
       </div>
     </PublicLayout>

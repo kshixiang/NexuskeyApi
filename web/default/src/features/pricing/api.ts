@@ -52,3 +52,18 @@ export async function getModelAuditScores(
   })
   return res.data.data
 }
+
+export interface ChanshuiModelCard {
+  group: string
+  model: string
+  latest_score: number
+  best_score: number
+  audit_count: number
+  last_audit_at: number
+}
+
+// Aggregated quality-test cards for every audited (group, model) pair.
+export async function getModelAuditCards(): Promise<ChanshuiModelCard[]> {
+  const res = await api.get('/api/chanshui/public/models')
+  return res.data.data
+}

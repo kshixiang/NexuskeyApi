@@ -4680,6 +4680,16 @@
     "Retry in {{seconds}}s": "Retry in {{seconds}}s",
     "Rate limited, retry in {{seconds}}s": "Rate limited, retry in {{seconds}}s",
     "Failed to start audit": "Failed to start audit",
-    "Polling, refreshes every 5 seconds": "Polling, refreshes every 5 seconds"
+    "Polling, refreshes every 5 seconds": "Polling, refreshes every 5 seconds",
+    "Quality Tests": "Quality Tests",
+    "Model Quality Tests": "Model Quality Tests",
+    "All models that have been quality-tested, with their latest reports": "All models that have been quality-tested, with their latest reports",
+    "No audited models yet": "No audited models yet",
+    "Last audited": "Last audited",
+    "Best": "Best",
+    "Start Audit": "Start Audit",
+    "Channel Name": "Channel Name",
+    "Credits": "Credits",
+    "Model ID": "Model ID"
   }
 }

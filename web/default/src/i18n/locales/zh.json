@@ -4684,6 +4684,12 @@
     "Start Audit": "发起检测",
     "Channel Name": "渠道名称",
     "Credits": "积分",
-    "Model ID": "模型 ID"
+    "Model ID": "模型 ID",
+    "Quality Tests": "质量测试",
+    "Model Quality Tests": "模型质量测试",
+    "All models that have been quality-tested, with their latest reports": "所有已完成质量测试的模型及其最新报告",
+    "No audited models yet": "暂无已检测的模型",
+    "Last audited": "最近检测",
+    "Best": "最佳"
   }
 }

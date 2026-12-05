@@ -246,6 +246,7 @@ func SetApiRouter(router *gin.Engine) {
 		chanshuiRoute.GET("/audits", controller.ListChanshuiAudits)
 		chanshuiPublicRoute := apiRouter.Group("/chanshui/public", middleware.UserAuth())
 		chanshuiPublicRoute.GET("/scores", controller.GetChanshuiModelScores)
+		chanshuiPublicRoute.GET("/models", controller.GetChanshuiModelCards)
 		upstreamQuoteRoute := apiRouter.Group("/upstream-quotes", middleware.AdminAuth(), middleware.DisableCache())
 		upstreamQuoteRoute.GET("", controller.ListUpstreamQuoteChannels)
 		upstreamQuoteRoute.POST("/import/:action", controller.ImportUpstreamQuotes)
