@@ -239,6 +239,13 @@ func SetApiRouter(router *gin.Engine) {
 		}
 		// Read-only channel status is visible to every authenticated user.
 		apiRouter.GET("/channel/status", middleware.UserAuth(), controller.GetChannelStatus)
+		// Chanshui quality audit: admin triggers, authenticated users read scores.
+		chanshuiRoute := apiRouter.Group("/chanshui", middleware.AdminAuth(), middleware.DisableCache())
+		chanshuiRoute.POST("/audits", controller.StartChanshuiAudit)
+		chanshuiRoute.GET("/audits/:id", controller.GetChanshuiAudit)
+		chanshuiRoute.GET("/audits", controller.ListChanshuiAudits)
+		chanshuiPublicRoute := apiRouter.Group("/chanshui/public", middleware.UserAuth())
+		chanshuiPublicRoute.GET("/scores", controller.GetChanshuiModelScores)
 		upstreamQuoteRoute := apiRouter.Group("/upstream-quotes", middleware.AdminAuth(), middleware.DisableCache())
 		upstreamQuoteRoute.GET("", controller.ListUpstreamQuoteChannels)
 		upstreamQuoteRoute.POST("/import/:action", controller.ImportUpstreamQuotes)
