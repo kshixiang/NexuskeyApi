@@ -4680,6 +4680,10 @@
     "Retry in {{seconds}}s": "{{seconds}} 秒后重试",
     "Rate limited, retry in {{seconds}}s": "操作过于频繁，{{seconds}} 秒后重试",
     "Failed to start audit": "发起检测失败",
-    "Polling, refreshes every 5 seconds": "轮询中，每 5 秒刷新"
+    "Polling, refreshes every 5 seconds": "轮询中，每 5 秒刷新",
+    "Start Audit": "发起检测",
+    "Channel Name": "渠道名称",
+    "Credits": "积分",
+    "Model ID": "模型 ID"
   }
 }
