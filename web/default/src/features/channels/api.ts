@@ -582,7 +582,11 @@ export interface ChanshuiStartInput {
 export async function startChanshuiAudit(
   data: ChanshuiStartInput
 ): Promise<{ success: boolean; message?: string; data?: ChanshuiAuditRecord }> {
-  const res = await api.post('/api/chanshui/audits', data)
+  // The dialog handles HTTP 429 itself (retry countdown); skip the global
+  // error toast so the user does not see two notifications.
+  const res = await api.post('/api/chanshui/audits', data, {
+    skipErrorHandler: true,
+  } as ExtendedApiConfig)
   return res.data
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -166,6 +167,9 @@ func StartAudit(ctx context.Context, channelID int, modelName string, sections [
 		if msg == "" {
 			msg = fmt.Sprintf("检测服务返回 HTTP %d", res.StatusCode)
 		}
+		// An upstream may echo request fields in its error message; never let
+		// the channel key leave the server.
+		msg = strings.ReplaceAll(msg, apiKey, "***")
 		return nil, errors.New(msg)
 	}
 
@@ -209,8 +213,29 @@ func PollAudit(ctx context.Context, recordID int) (*model.ChanshuiAudit, error) 
 	case "done", "partial", "cancelled", "expired", "failed":
 		return record, nil
 	}
+	// Converge on expiry even when the upstream keeps returning "running".
+	if record.ExpiresAt > 0 && common.GetTimestamp() > record.ExpiresAt {
+		record.Status = "expired"
+		record.FinishedAt = common.GetTimestamp()
+		record.ErrorMessage = "检测结果已过期"
+		chanshuiPollFailures.Delete(recordID)
+		return record, model.UpdateChanshuiAudit(record)
+	}
 	if record.PollUrl == "" {
 		return nil, errors.New("检测记录缺少轮询地址")
+	}
+	// PollUrl comes from the upstream response. Validate it as a same-origin
+	// absolute path before joining it: an attacker-controlled value like
+	// "@evil.com/x" would otherwise turn the concatenated URL into a request
+	// to evil.com (SSRF).
+	pollPath, err := url.Parse(record.PollUrl)
+	if err != nil || pollPath.IsAbs() || pollPath.Host != "" || pollPath.User != nil ||
+		pollPath.Scheme != "" || pollPath.Opaque != "" || !strings.HasPrefix(record.PollUrl, "/") ||
+		strings.HasPrefix(record.PollUrl, "//") {
+		return nil, errors.New("检测记录轮询地址无效")
+	}
+	if strings.ContainsAny(record.PollUrl, "\\@?#") {
+		return nil, errors.New("检测记录轮询地址无效")
 	}
 	url := chanshuiBaseURL + record.PollUrl
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -230,6 +255,7 @@ func PollAudit(ctx context.Context, recordID int) (*model.ChanshuiAudit, error) 
 		record.Status = "expired"
 		record.FinishedAt = common.GetTimestamp()
 		record.ErrorMessage = "检测结果已过期"
+		chanshuiPollFailures.Delete(recordID)
 		return record, model.UpdateChanshuiAudit(record)
 	}
 	if res.StatusCode != http.StatusOK {
@@ -239,6 +265,13 @@ func PollAudit(ctx context.Context, recordID int) (*model.ChanshuiAudit, error) 
 	status := gjson.GetBytes(resBody, "status").String()
 	if status == "" {
 		return markPollFailure(record, "检测服务返回无效状态")
+	}
+	// Any successful poll resets the consecutive-failure streak; otherwise
+	// "fail, succeed, fail" would wrongly reach the 3-failure terminal state.
+	chanshuiPollFailures.Delete(recordID)
+	if status != "queued" && status != "running" && status != "done" &&
+		status != "partial" && status != "cancelled" {
+		return markPollFailure(record, "检测服务返回未知状态")
 	}
 	record.Status = status
 	if status == "done" || status == "partial" {
@@ -256,7 +289,6 @@ func PollAudit(ctx context.Context, recordID int) (*model.ChanshuiAudit, error) 
 	}
 	if status == "cancelled" || status == "done" || status == "partial" {
 		record.FinishedAt = common.GetTimestamp()
-		chanshuiPollFailures.Delete(recordID)
 	}
 	if expires := gjson.GetBytes(resBody, "expires_at").Int(); expires > 0 {
 		record.ExpiresAt = expires

@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+
+	"gorm.io/gorm"
 )
 
 // ChanshuiAudit records one quality audit started against a channel + model.
@@ -54,21 +56,23 @@ func InsertChanshuiAudit(a *ChanshuiAudit) error {
 	}
 	// Capture the groups before Create clears transient fields.
 	groups := append([]string(nil), a.Groups...)
-	if err := DB.Create(a).Error; err != nil {
-		return err
-	}
-	seen := make(map[string]bool)
-	for _, g := range groups {
-		g = strings.TrimSpace(g)
-		if g == "" || seen[g] {
-			continue
-		}
-		seen[g] = true
-		if err := DB.Create(&ChanshuiAuditGroup{AuditId: a.Id, Group: g}).Error; err != nil {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(a).Error; err != nil {
 			return err
 		}
-	}
-	return nil
+		seen := make(map[string]bool)
+		for _, g := range groups {
+			g = strings.TrimSpace(g)
+			if g == "" || seen[g] {
+				continue
+			}
+			seen[g] = true
+			if err := tx.Create(&ChanshuiAuditGroup{AuditId: a.Id, Group: g}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func GetChanshuiAudit(id int) (*ChanshuiAudit, error) {

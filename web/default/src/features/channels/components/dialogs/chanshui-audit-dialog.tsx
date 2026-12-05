@@ -44,6 +44,8 @@ const SECTIONS = [
   'knowledge',
   'token_inflation',
   'thinking',
+  'deepseek_official',
+  'kimi_kvv',
   'iq',
   'vision',
 ]
