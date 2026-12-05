@@ -32,6 +32,7 @@ type DialogType =
   | 'create-channel'
   | 'update-channel'
   | 'test-channel'
+  | 'chanshui-audit'
   | 'balance-query'
   | 'fetch-models'
   | 'ollama-models'

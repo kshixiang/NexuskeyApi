@@ -34,6 +34,7 @@ import {
   Trash2,
   RefreshCw,
   Loader2,
+  ShieldCheck,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -88,6 +89,11 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const handleTest = () => {
     setCurrentRow(channel)
     setOpen('test-channel')
+  }
+
+  const handleAudit = () => {
+    setCurrentRow(channel)
+    setOpen('chanshui-audit')
   }
 
   const handleDirectTest = async (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -218,6 +224,14 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             {t('Test Connection')}
             <DropdownMenuShortcut>
               <TestTube size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+
+          {/* Chanshui Quality Audit */}
+          <DropdownMenuItem onClick={handleAudit}>
+            {t('Model Quality Audit')}
+            <DropdownMenuShortcut>
+              <ShieldCheck size={16} />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
 

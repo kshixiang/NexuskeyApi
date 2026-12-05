@@ -32,6 +32,7 @@ import type {
   GetChannelResponse,
   GetChannelsParams,
   GetChannelsResponse,
+  ChanshuiAuditRecord,
   MultiKeyManageParams,
   MultiKeyStatusResponse,
   SearchChannelsParams,
@@ -43,6 +44,7 @@ import type {
 interface ExtendedApiConfig extends AxiosRequestConfig {
   skipBusinessError?: boolean
   disableDuplicate?: boolean
+  skipErrorHandler?: boolean
 }
 
 export type CodexOAuthStartResponse = {
@@ -562,5 +564,41 @@ export async function getPrefillGroups(
   data?: Array<{ id: number; name: string; items: string | string[] }>
 }> {
   const res = await api.get('/api/prefill_group', { params: { type } })
+  return res.data
+}
+
+// ============================================================================
+// Chanshui Quality Audit
+// ============================================================================
+
+export interface ChanshuiStartInput {
+  channel_id: number
+  model: string
+  sections?: string[]
+  protocol?: string
+  timeout?: number
+}
+
+export async function startChanshuiAudit(
+  data: ChanshuiStartInput
+): Promise<{ success: boolean; message?: string; data?: ChanshuiAuditRecord }> {
+  const res = await api.post('/api/chanshui/audits', data)
+  return res.data
+}
+
+export async function getChanshuiAudit(
+  id: number
+): Promise<{ success: boolean; message?: string; data?: ChanshuiAuditRecord }> {
+  const res = await api.get(`/api/chanshui/audits/${id}`)
+  return res.data
+}
+
+export async function listChanshuiAudits(
+  channelId: number,
+  limit = 20
+): Promise<{ success: boolean; message?: string; data?: ChanshuiAuditRecord[] }> {
+  const res = await api.get('/api/chanshui/audits', {
+    params: { channel_id: channelId, limit },
+  })
   return res.data
 }

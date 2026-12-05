@@ -337,3 +337,22 @@ export interface AddChannelRequest {
   batch_add_set_key_prefix_2_name?: boolean
   channel: Partial<Channel>
 }
+
+// ============================================================================
+// Chanshui Quality Audit
+// ============================================================================
+
+export interface ChanshuiAuditRecord {
+  id: number
+  channel_id: number
+  model: string
+  status: string
+  sections: string
+  verdict: string
+  probes: string
+  total_score: number
+  error_message?: string
+  created_at: number
+  finished_at?: number
+  expires_at?: number
+}
