@@ -115,7 +115,9 @@ func ListChanshuiGroupScores(group, modelName string, limit int) ([]ChanshuiGrou
 		Where("chanshui_audit_groups."+commonGroupCol+" = ?", group).
 		Where("chanshui_audits.model = ?", modelName).
 		Where("chanshui_audits.status IN ?", []string{"done", "partial"}).
-		Where("chanshui_audits.total_score > 0").
+		// A 0 score is a real (and the most damning) result — a partial audit
+		// whose sections all failed reports total.score = 0. Terminal statuses
+		// alone are enough to prove the verdict has been scored.
 		Order("chanshui_audits.created_at DESC, chanshui_audits.id DESC").
 		Limit(500).
 		Scan(&rows).Error
