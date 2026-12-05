@@ -33,6 +33,10 @@ import { useChannels } from '../channels-provider'
 type ChanshuiAuditDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
+  // When used outside the channels table (e.g. the upstream quotes panel),
+  // pass the channel explicitly instead of relying on ChannelsProvider.
+  channelId?: number
+  modelsOverride?: string[]
 }
 
 const SECTIONS = [
@@ -75,10 +79,13 @@ function parseProbes(probes: string): Array<Record<string, unknown>> {
 export function ChanshuiAuditDialog({
   open,
   onOpenChange,
+  channelId,
+  modelsOverride,
 }: ChanshuiAuditDialogProps) {
   const { t } = useTranslation()
   const { currentRow } = useChannels()
-  const models = (currentRow?.models || '')
+  const effectiveChannelId = channelId ?? currentRow?.id ?? 0
+  const models = modelsOverride ?? (currentRow?.models || '')
     .split(',')
     .map((m) => m.trim())
     .filter(Boolean)
@@ -99,16 +106,16 @@ export function ChanshuiAuditDialog({
   }, [])
 
   useEffect(() => {
-    if (!open || !currentRow) return
+    if (!open || !effectiveChannelId) return
     setModel(models[0] || '')
     setRecord(null)
     setHistory([])
     setPollReady(false)
     setSelectedSections(SECTIONS)
-    listChanshuiAudits(currentRow.id, 10)
+    listChanshuiAudits(effectiveChannelId, 10)
       .then((res) => setHistory(res.data || []))
       .catch(() => setHistory([]))
-  }, [open, currentRow?.id])
+  }, [open, effectiveChannelId])
 
   useEffect(() => {
     if (cooldown <= 0) return
@@ -130,7 +137,7 @@ export function ChanshuiAuditDialog({
         setRecord(res.data)
         if (TERMINAL_STATUSES.includes(res.data.status)) {
           clearTimer()
-          const refreshed = await listChanshuiAudits(currentRow?.id || 0, 10)
+          const refreshed = await listChanshuiAudits(effectiveChannelId, 10)
           setHistory(refreshed.data || [])
         }
       } catch {
@@ -146,11 +153,11 @@ export function ChanshuiAuditDialog({
   }, [open, clearTimer])
 
   const handleStart = async () => {
-    if (!currentRow || !model) return
+    if (!effectiveChannelId || !model) return
     setPollReady(false)
     try {
       const res = await startChanshuiAudit({
-        channel_id: currentRow.id,
+        channel_id: effectiveChannelId,
         model,
         sections: selectedSections,
       })
@@ -192,7 +199,7 @@ export function ChanshuiAuditDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {currentRow && (
+        {effectiveChannelId > 0 && (
           <div className='space-y-4'>
             <div className='space-y-2'>
               <Label>{t('Model')}</Label>

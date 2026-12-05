@@ -21,6 +21,7 @@ import { api } from '@/lib/api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { ChanshuiAuditDialog } from './dialogs/chanshui-audit-dialog'
 import {
   Collapsible,
   CollapsibleContent,
@@ -1292,6 +1293,7 @@ function GroupSettings({
   const [form, setForm] = useState(() => groupFormValues(group))
   const [historic, setHistoric] = useState(0)
   const [quoteUpdateRevision, setQuoteUpdateRevision] = useState<number>()
+  const [auditOpen, setAuditOpen] = useState(false)
   if (form.revision !== group.revision) {
     if (group.revision === quoteUpdateRevision) {
       setForm({ ...form, revision: group.revision })
@@ -1657,6 +1659,20 @@ function GroupSettings({
           {t('Models in this group')} ({quotes.length})
         </span>
         <UpstreamModelTestDialog group={group} quotes={quotes} />
+        <Button
+          type='button'
+          size='sm'
+          variant='outline'
+          onClick={() => setAuditOpen(true)}
+        >
+          {t('Model Quality Audit')}
+        </Button>
+        <ChanshuiAuditDialog
+          open={auditOpen}
+          onOpenChange={setAuditOpen}
+          channelId={group.channel_id}
+          modelsOverride={quotes.map(({ quote }) => quote.model_id)}
+        />
         <GroupQuotesDialog
           name={group.name}
           actions={
