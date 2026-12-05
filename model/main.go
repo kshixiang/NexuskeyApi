@@ -290,6 +290,8 @@ func migrateDB() error {
 		&DigitalProduct{},
 		&DigitalProductOrder{},
 		&ChannelTestHistory{},
+		&ChanshuiAudit{},
+		&ChanshuiAuditGroup{},
 	)
 	if err != nil {
 		return err
@@ -351,6 +353,8 @@ func migrateDBFast() error {
 		{&DigitalProduct{}, "DigitalProduct"},
 		{&DigitalProductOrder{}, "DigitalProductOrder"},
 		{&ChannelTestHistory{}, "ChannelTestHistory"},
+		{&ChanshuiAudit{}, "ChanshuiAudit"},
+		{&ChanshuiAuditGroup{}, "ChanshuiAuditGroup"},
 	}
 	// 动态计算migration数量，确保errChan缓冲区足够大
 	errChan := make(chan error, len(migrations))

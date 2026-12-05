@@ -1,0 +1,171 @@
+package model
+
+import (
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+)
+
+// ChanshuiAudit records one quality audit started against a channel + model.
+// The full verdict stays local so it outlives the upstream 24h retention.
+type ChanshuiAudit struct {
+	Id           int     `json:"id" gorm:"primaryKey"`
+	ChannelId    int     `json:"channel_id" gorm:"index"`
+	Model        string  `json:"model" gorm:"type:varchar(191)"`
+	Protocol     string  `json:"protocol" gorm:"type:varchar(32)"`
+	Sections     string  `json:"sections" gorm:"type:text"`
+	RemoteId     string  `json:"remote_id" gorm:"type:varchar(64);index"`
+	PollUrl      string  `json:"poll_url" gorm:"type:varchar(255)"`
+	Status       string  `json:"status" gorm:"type:varchar(32)"`
+	Verdict      string  `json:"verdict" gorm:"type:text"`
+	Probes       string  `json:"probes" gorm:"type:text"`
+	ErrorMessage string  `json:"error_message" gorm:"type:varchar(512)"`
+	TotalScore   float64 `json:"total_score"`
+	CreatedAt    int64   `json:"created_at" gorm:"bigint;index"`
+	UpdatedAt    int64   `json:"updated_at" gorm:"bigint"`
+	FinishedAt   int64   `json:"finished_at" gorm:"bigint"`
+	ExpiresAt    int64   `json:"expires_at" gorm:"bigint"`
+
+	// Groups is the channel's group list at audit time. It is expanded into
+	// ChanshuiAuditGroup rows on insert and never persisted on this row.
+	Groups []string `json:"-" gorm:"-"`
+}
+
+// ChanshuiAuditGroup maps an audit to the groups its channel belonged to.
+type ChanshuiAuditGroup struct {
+	AuditId int    `json:"audit_id" gorm:"primaryKey"`
+	Group   string `json:"group" gorm:"type:varchar(64);primaryKey"`
+}
+
+// ChanshuiGroupScore is one point in the user-facing score timeline.
+type ChanshuiGroupScore struct {
+	CreatedAt   int64   `json:"created_at"`
+	Score       float64 `json:"score"`
+	SampleCount int     `json:"sample_count"`
+}
+
+func InsertChanshuiAudit(a *ChanshuiAudit) error {
+	now := common.GetTimestamp()
+	if a.CreatedAt == 0 {
+		a.CreatedAt = now
+	}
+	if a.UpdatedAt == 0 {
+		a.UpdatedAt = now
+	}
+	// Capture the groups before Create clears transient fields.
+	groups := append([]string(nil), a.Groups...)
+	if err := DB.Create(a).Error; err != nil {
+		return err
+	}
+	seen := make(map[string]bool)
+	for _, g := range groups {
+		g = strings.TrimSpace(g)
+		if g == "" || seen[g] {
+			continue
+		}
+		seen[g] = true
+		if err := DB.Create(&ChanshuiAuditGroup{AuditId: a.Id, Group: g}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func GetChanshuiAudit(id int) (*ChanshuiAudit, error) {
+	var a ChanshuiAudit
+	err := DB.First(&a, "id = ?", id).Error
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func UpdateChanshuiAudit(a *ChanshuiAudit) error {
+	a.UpdatedAt = common.GetTimestamp()
+	return DB.Save(a).Error
+}
+
+func ListChanshuiAuditsByChannel(channelID, limit int) ([]ChanshuiAudit, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	var rows []ChanshuiAudit
+	err := DB.Where("channel_id = ?", channelID).
+		Order("created_at DESC, id DESC").
+		Limit(limit).
+		Find(&rows).Error
+	return rows, err
+}
+
+// ListChanshuiGroupScores returns the score timeline for (group, model).
+// Audits created at the same second are collapsed into one point using the
+// lowest score, which is the conservative signal for a "watered down" model.
+func ListChanshuiGroupScores(group, modelName string, limit int) ([]ChanshuiGroupScore, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var rows []ChanshuiAudit
+	err := DB.Table("chanshui_audits").
+		Select("chanshui_audits.id, chanshui_audits.created_at, chanshui_audits.total_score").
+		Joins("JOIN chanshui_audit_groups ON chanshui_audit_groups.audit_id = chanshui_audits.id").
+		Where("chanshui_audit_groups."+commonGroupCol+" = ?", group).
+		Where("chanshui_audits.model = ?", modelName).
+		Where("chanshui_audits.status IN ?", []string{"done", "partial"}).
+		Where("chanshui_audits.total_score > 0").
+		Order("chanshui_audits.created_at DESC, chanshui_audits.id DESC").
+		Limit(500).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	buckets := make(map[int64]*ChanshuiGroupScore)
+	for _, row := range rows {
+		b, ok := buckets[row.CreatedAt]
+		if !ok {
+			b = &ChanshuiGroupScore{CreatedAt: row.CreatedAt, Score: row.TotalScore}
+			buckets[row.CreatedAt] = b
+		}
+		b.SampleCount++
+		if row.TotalScore < b.Score {
+			b.Score = row.TotalScore
+		}
+	}
+	scores := make([]ChanshuiGroupScore, 0, len(buckets))
+	for _, b := range buckets {
+		scores = append(scores, *b)
+	}
+	sortGroupScores(scores)
+	if len(scores) > limit {
+		scores = scores[:limit]
+	}
+	return scores, nil
+}
+
+func sortGroupScores(scores []ChanshuiGroupScore) {
+	for i := 1; i < len(scores); i++ {
+		for j := i; j > 0 && scores[j].CreatedAt > scores[j-1].CreatedAt; j-- {
+			scores[j], scores[j-1] = scores[j-1], scores[j]
+		}
+	}
+}
+
+func CleanupChanshuiAudits(maxAgeSeconds int64) {
+	if maxAgeSeconds <= 0 {
+		maxAgeSeconds = 30 * 24 * 3600
+	}
+	cutoff := common.GetTimestamp() - maxAgeSeconds
+	var ids []int
+	if err := DB.Model(&ChanshuiAudit{}).Where("created_at < ?", cutoff).Pluck("id", &ids).Error; err != nil {
+		common.SysLog("failed to list expired chanshui audits: " + err.Error())
+		return
+	}
+	if len(ids) == 0 {
+		return
+	}
+	if err := DB.Where("audit_id IN ?", ids).Delete(&ChanshuiAuditGroup{}).Error; err != nil {
+		common.SysLog("failed to cleanup chanshui audit groups: " + err.Error())
+	}
+	if err := DB.Where("id IN ?", ids).Delete(&ChanshuiAudit{}).Error; err != nil {
+		common.SysLog("failed to cleanup chanshui audits: " + err.Error())
+	}
+}

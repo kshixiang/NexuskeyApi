@@ -93,6 +93,8 @@ func main() {
 
 	// prune old channel test history rows (default 30 days)
 	go model.CleanupChannelTestHistory(30 * 24 * 3600)
+	// prune old chanshui audit rows (default 30 days)
+	go model.CleanupChanshuiAudits(30 * 24 * 3600)
 
 	// 热更新配置
 	go model.SyncOptions(common.SyncFrequency)
