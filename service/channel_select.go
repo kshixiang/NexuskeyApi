@@ -11,6 +11,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+var ErrUpstreamEndpointNotPublished = errors.New("This sales group has no published price for this model and endpoint")
+
 type RetryParam struct {
 	Ctx          *gin.Context
 	TokenGroup   string
@@ -104,6 +106,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			}
 		}
 
+		var unpublishedEndpoint bool
 		for i := startGroupIndex; i < len(autoGroups); i++ {
 			autoGroup := autoGroups[i]
 			// Calculate priorityRetry for current group
@@ -116,7 +119,8 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			}
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
 
-			channel, _ = selectChannelForGroup(param, autoGroup, priorityRetry)
+			channel, err = selectChannelForGroup(param, autoGroup, priorityRetry)
+			unpublishedEndpoint = unpublishedEndpoint || errors.Is(err, ErrUpstreamEndpointNotPublished)
 			if channel == nil {
 				// Current group has no available channel for this model, try next group
 				// 当前分组没有该模型的可用渠道，尝试下一个分组
@@ -153,6 +157,9 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			}
 			break
 		}
+		if channel == nil && unpublishedEndpoint {
+			return nil, selectGroup, ErrUpstreamEndpointNotPublished
+		}
 	} else {
 		channel, err = selectChannelForGroup(param, param.TokenGroup, param.GetRetry())
 		if err != nil {
@@ -177,9 +184,8 @@ func selectChannelForGroup(param *RetryParam, group string, retry int) (*model.C
 	if err != nil || route == nil {
 		return nil, err
 	}
-	// Auto selection can try another group. For a named group the distributor reports the unpublished endpoint.
-	if param.TokenGroup == "auto" && !UpstreamEndpointAllowed(param.Ctx.Request.URL.Path, route) {
-		return nil, nil
+	if !UpstreamEndpointAllowed(param.Ctx.Request.URL.Path, route) {
+		return nil, ErrUpstreamEndpointNotPublished
 	}
 	common.SetContextKey(param.Ctx, constant.ContextKeyUpstreamSaleRoute, route)
 	return &route.Channel, nil

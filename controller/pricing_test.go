@@ -6,10 +6,93 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPublishedUpstreamModelsExposeCompatibleEndpoints(t *testing.T) {
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	db := setupModelListControllerTestDB(t)
+	t.Cleanup(func() { model.DB, model.LOG_DB = previousDB, previousLogDB })
+	require.NoError(t, db.AutoMigrate(&model.UpstreamQuoteGroup{}, &model.UpstreamSaleVersion{}, &model.UpstreamSaleModel{}))
+
+	const expression = `tier("base", p * 3 + c * 15)`
+	cases := []struct {
+		name             string
+		channelType      int
+		storedEndpoints  string
+		chatViaResponses bool
+		clientEndpoints  []constant.EndpointType
+		wantResponses    bool
+		unsupportedPath  string
+	}{
+		{
+			name: "claude-published", channelType: constant.ChannelTypeAnthropic,
+			storedEndpoints: "anthropic", clientEndpoints: []constant.EndpointType{constant.EndpointTypeAnthropic, constant.EndpointTypeOpenAI},
+			unsupportedPath: "/v1/responses",
+		},
+		{
+			name: "responses-published", channelType: constant.ChannelTypeOpenAI,
+			storedEndpoints: "openai-response", clientEndpoints: []constant.EndpointType{constant.EndpointTypeOpenAIResponse, constant.EndpointTypeOpenAI},
+			wantResponses: true, unsupportedPath: "/v1/messages",
+		},
+		{
+			name: "chat-and-responses-published", channelType: constant.ChannelTypeOpenAI,
+			storedEndpoints: "openai,openai-response", clientEndpoints: []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeOpenAIResponse},
+			unsupportedPath: "/v1/messages",
+		},
+		{
+			name: "cache-priced-published", channelType: constant.ChannelTypeOpenAI,
+			storedEndpoints: "openai,openai-response", clientEndpoints: []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeOpenAIResponse},
+			chatViaResponses: true, wantResponses: true, unsupportedPath: "/v1/messages",
+		},
+		{
+			name: "chat-published", channelType: constant.ChannelTypeOpenAI,
+			storedEndpoints: "openai", clientEndpoints: []constant.EndpointType{constant.EndpointTypeOpenAI},
+			unsupportedPath: "/v1/responses",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			group := model.UpstreamQuoteGroup{ChannelID: 1, SourceGroup: tc.name, SalesName: tc.name}
+			require.NoError(t, db.Create(&group).Error)
+			groupKey := model.UpstreamSaleGroupKey(group.ID)
+			channel := model.Channel{Type: tc.channelType, Group: groupKey, Status: common.ChannelStatusEnabled, Key: "test-key"}
+			require.NoError(t, db.Create(&channel).Error)
+			version := model.UpstreamSaleVersion{GroupID: group.ID, ChannelID: channel.Id}
+			require.NoError(t, db.Create(&version).Error)
+			published := model.UpstreamSaleModel{
+				VersionID: version.ID, ModelName: tc.name, Expression: expression,
+				Endpoints: tc.storedEndpoints, ChatViaResponses: tc.chatViaResponses,
+			}
+			require.NoError(t, db.Create(&published).Error)
+			require.NoError(t, db.Model(&group).Update("active_version", version.ID).Error)
+
+			route, err := model.ResolveUpstreamSaleRoute(groupKey, tc.name)
+			require.NoError(t, err)
+			require.NotNil(t, route)
+			require.True(t, service.UpstreamEndpointAllowed("/v1/chat/completions", route))
+			require.False(t, service.UpstreamEndpointAllowed(tc.unsupportedPath, route))
+			require.Equal(t, tc.wantResponses, route.ChatViaResponses)
+			require.Equal(t, version.ID, route.Version)
+			require.Equal(t, expression, route.Expression)
+			require.Equal(t, tc.clientEndpoints, model.PublishedUpstreamGroupModels(groupKey)[tc.name])
+			pricing, err := model.PublishedUpstreamPricing()
+			require.NoError(t, err)
+			require.Equal(t, tc.clientEndpoints, pricingByModelName(pricing)[tc.name].SupportedEndpointTypes)
+			require.NoError(t, db.First(&published, published.ID).Error)
+			require.Equal(t, tc.storedEndpoints, published.Endpoints)
+
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, tc.unsupportedPath, nil)
+			_, _, err = service.CacheGetRandomSatisfiedChannel(&service.RetryParam{Ctx: ctx, TokenGroup: groupKey, ModelName: tc.name})
+			require.ErrorIs(t, err, service.ErrUpstreamEndpointNotPublished)
+		})
+	}
+}
 
 func TestGetPricingPublishedModelVendors(t *testing.T) {
 	previousDB, previousLogDB := model.DB, model.LOG_DB

@@ -27,7 +27,7 @@ func UpstreamEndpointAllowed(path string, route *model.UpstreamSaleRoute) bool {
 	case "/v1/messages":
 		endpoint = constant.EndpointTypeAnthropic
 	}
-	return endpoint != "" && slices.Contains(strings.Split(route.Endpoints, ","), string(endpoint))
+	return endpoint != "" && slices.Contains(route.Endpoints, endpoint)
 }
 
 func upstreamSupportsPublishedEndpoint(protocol string, endpoint constant.EndpointType) bool {

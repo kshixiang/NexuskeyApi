@@ -3,6 +3,7 @@ package model
 import (
 	"database/sql/driver"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -138,8 +139,31 @@ type UpstreamSaleRoute struct {
 	Expression       string
 	FixedPrice       float64
 	Fixed            bool
-	Endpoints        string
+	Endpoints        []constant.EndpointType
 	ChatViaResponses bool
+}
+
+// upstreamSaleClientEndpoints adds the client endpoints that can use a published upstream endpoint.
+func upstreamSaleClientEndpoints(channelType int, published string) (endpoints []constant.EndpointType, chatViaResponses bool) {
+	for _, endpoint := range strings.Split(published, ",") {
+		if endpoint != "" {
+			endpoints = append(endpoints, constant.EndpointType(endpoint))
+		}
+	}
+	if slices.Contains(endpoints, constant.EndpointTypeOpenAI) {
+		return endpoints, false
+	}
+	switch channelType {
+	case constant.ChannelTypeAnthropic:
+		if slices.Contains(endpoints, constant.EndpointTypeAnthropic) {
+			endpoints = append(endpoints, constant.EndpointTypeOpenAI)
+		}
+	case constant.ChannelTypeOpenAI:
+		if slices.Contains(endpoints, constant.EndpointTypeOpenAIResponse) {
+			return append(endpoints, constant.EndpointTypeOpenAI), true
+		}
+	}
+	return endpoints, false
 }
 
 const upstreamGroupPrefix = "upstream-sale-"
@@ -185,11 +209,12 @@ func ResolveUpstreamSaleRoute(group, modelName string) (*UpstreamSaleRoute, erro
 	if result.Error != nil || result.RowsAffected == 0 || row.Group != group || row.ModelName != modelName || row.Key == "" {
 		return nil, result.Error
 	}
+	endpoints, chatViaResponses := upstreamSaleClientEndpoints(row.Type, row.Endpoints)
 	return &UpstreamSaleRoute{
 		Channel: row.Channel, Group: group, SalesName: row.SalesName, FinalMultiplier: row.FinalMultiplier,
 		Version: row.Version, QuoteVersion: row.QuoteVersion,
-		Expression: row.Expression, FixedPrice: row.FixedPrice, Fixed: row.Fixed, Endpoints: row.Endpoints,
-		ChatViaResponses: row.ChatViaResponses,
+		Expression: row.Expression, FixedPrice: row.FixedPrice, Fixed: row.Fixed, Endpoints: endpoints,
+		ChatViaResponses: row.ChatViaResponses || chatViaResponses,
 	}, nil
 }
 
@@ -222,13 +247,15 @@ func PublishedUpstreamGroupModels(group string) map[string][]constant.EndpointTy
 	if err != nil || group != UpstreamSaleGroupKey(id) {
 		return nil
 	}
-	var rows []UpstreamSaleModel
-	activeUpstreamSaleModels().Where("grp.id = ?", id).Select("sale.model_name, sale.endpoints").Scan(&rows)
+	var rows []struct {
+		ModelName, Endpoints string
+		ChannelType          int
+	}
+	activeUpstreamSaleModels().Where("grp.id = ?", id).
+		Select("sale.model_name, sale.endpoints, ch.type AS channel_type").Scan(&rows)
 	models := make(map[string][]constant.EndpointType, len(rows))
 	for _, row := range rows {
-		for _, endpoint := range strings.Split(row.Endpoints, ",") {
-			models[row.ModelName] = append(models[row.ModelName], constant.EndpointType(endpoint))
-		}
+		models[row.ModelName], _ = upstreamSaleClientEndpoints(row.ChannelType, row.Endpoints)
 	}
 	return models
 }
@@ -243,10 +270,11 @@ func PublishedUpstreamPricingWithVendors() ([]Pricing, []PricingVendor, error) {
 	var rows []struct {
 		UpstreamSaleModel   `gorm:"embedded"`
 		GroupID             int
+		ChannelType         int
 		SalesName           string
 		EffectiveMultiplier *float64
 	}
-	err := activeUpstreamSaleModels().Select("sale.*, grp.id AS group_id, grp.sales_name, COALESCE(sale.final_multiplier, ver.final_multiplier) AS effective_multiplier").Order("grp.id, sale.model_name").Scan(&rows).Error
+	err := activeUpstreamSaleModels().Select("sale.*, grp.id AS group_id, grp.sales_name, ch.type AS channel_type, COALESCE(sale.final_multiplier, ver.final_multiplier) AS effective_multiplier").Order("grp.id, sale.model_name").Scan(&rows).Error
 	if err != nil {
 		return nil, nil, err
 	}
@@ -268,9 +296,7 @@ func PublishedUpstreamPricingWithVendors() ([]Pricing, []PricingVendor, error) {
 		price.Icon = meta.Icon
 		price.Tags = meta.Tags
 		price.SaleGroupMultiplier = row.EffectiveMultiplier
-		for _, endpoint := range strings.Split(row.Endpoints, ",") {
-			price.SupportedEndpointTypes = append(price.SupportedEndpointTypes, constant.EndpointType(endpoint))
-		}
+		price.SupportedEndpointTypes, _ = upstreamSaleClientEndpoints(row.ChannelType, row.Endpoints)
 		if row.Fixed {
 			price.QuotaType = 1
 			price.ModelPrice = row.FixedPrice

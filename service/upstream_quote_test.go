@@ -203,7 +203,7 @@ func TestAnthropicUpstreamQuotePublishesChatCompletions(t *testing.T) {
 	}
 	native, err := upstreamSalePrice(group, quote, 1)
 	require.NoError(t, err)
-	require.False(t, UpstreamEndpointAllowed("/v1/chat/completions", &model.UpstreamSaleRoute{Endpoints: native.Endpoints}))
+	require.Equal(t, string(constant.EndpointTypeAnthropic), native.Endpoints)
 
 	quote.Endpoints = append(quote.Endpoints, string(constant.EndpointTypeOpenAI))
 	price, err := upstreamSalePrice(group, quote, 1)
@@ -211,10 +211,7 @@ func TestAnthropicUpstreamQuotePublishesChatCompletions(t *testing.T) {
 	require.Equal(t, native.Expression, price.Expression)
 	require.False(t, price.ChatViaResponses)
 	require.Equal(t, constant.EndpointTypeAnthropic, upstreamModelTestEndpoint(group.Protocol, quote))
-	route := &model.UpstreamSaleRoute{Endpoints: price.Endpoints}
-	require.True(t, UpstreamEndpointAllowed("/v1/messages", route))
-	require.True(t, UpstreamEndpointAllowed("/v1/chat/completions", route))
-	require.False(t, UpstreamEndpointAllowed("/v1/responses", route))
+	require.Equal(t, "anthropic,openai", price.Endpoints)
 
 	preview := UpstreamGroupPreview{UpstreamQuoteGroup: group, Quotes: []UpstreamQuotePreview{{Quote: quote, Sale: &price}}}
 	version := model.UpstreamSaleVersion{GroupID: group.ID, Protocol: group.Protocol}

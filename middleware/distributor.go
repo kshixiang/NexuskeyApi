@@ -145,6 +145,10 @@ func Distribute() func(c *gin.Context) {
 						Retry:      common.GetPointer(0),
 					})
 					if err != nil {
+						if errors.Is(err, service.ErrUpstreamEndpointNotPublished) {
+							abortWithOpenAiMessage(c, http.StatusBadRequest, err.Error(), types.ErrorCodeModelNotFound)
+							return
+						}
 						showGroup := usingGroup
 						if usingGroup == "auto" {
 							showGroup = fmt.Sprintf("auto(%s)", selectGroup)
@@ -169,7 +173,7 @@ func Distribute() func(c *gin.Context) {
 		if value, exists := common.GetContextKey(c, constant.ContextKeyUpstreamSaleRoute); exists {
 			route := value.(*model.UpstreamSaleRoute)
 			if !service.UpstreamEndpointAllowed(c.Request.URL.Path, route) {
-				abortWithOpenAiMessage(c, http.StatusBadRequest, "This sales group has no published price for this model and endpoint", types.ErrorCodeModelNotFound)
+				abortWithOpenAiMessage(c, http.StatusBadRequest, service.ErrUpstreamEndpointNotPublished.Error(), types.ErrorCodeModelNotFound)
 				return
 			}
 		}
