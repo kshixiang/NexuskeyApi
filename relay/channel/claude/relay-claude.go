@@ -1,10 +1,12 @@
 package claude
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -80,6 +82,48 @@ func adaptiveEffortForBudget(budgetTokens int) string {
 	default:
 		return "high"
 	}
+}
+
+func convertClaudeMedia(c *gin.Context, media dto.MediaContent) (*dto.ClaudeMediaMessage, error) {
+	source := media.ToFileSource()
+	if source == nil {
+		return nil, nil
+	}
+	if file := media.GetFile(); media.Type == dto.ContentTypeFile && file != nil {
+		if inline, ok := source.(*types.Base64Source); ok && !strings.HasPrefix(inline.Base64Data, "data:") {
+			mimeType := service.GetMimeTypeByExtension(strings.TrimPrefix(filepath.Ext(file.FileName), "."))
+			if mimeType != "application/octet-stream" {
+				inline.MimeType = mimeType
+			}
+		}
+	}
+
+	data, mimeType, err := service.GetBase64Data(c, source, "formatting attachment for Claude")
+	if err != nil {
+		return nil, fmt.Errorf("get file data failed: %w", err)
+	}
+	mimeType, _, _ = strings.Cut(strings.ToLower(mimeType), ";")
+	mimeType = strings.TrimSpace(mimeType)
+
+	var blockType string
+	switch {
+	case mimeType == "application/pdf":
+		blockType = "document"
+	case strings.HasPrefix(mimeType, "image/"):
+		blockType = "image"
+	case media.Type == dto.ContentTypeFile && strings.HasPrefix(mimeType, "text/"):
+		text, err := base64.StdEncoding.DecodeString(data)
+		if err != nil {
+			return nil, fmt.Errorf("decode text file data failed: %w", err)
+		}
+		return &dto.ClaudeMediaMessage{Type: dto.ContentTypeText, Text: common.GetPointer(string(text))}, nil
+	default:
+		return nil, nil
+	}
+	return &dto.ClaudeMediaMessage{
+		Type:   blockType,
+		Source: &dto.ClaudeMessageSource{Type: "base64", MediaType: mimeType, Data: data},
+	}, nil
 }
 
 func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRequest) (*dto.ClaudeRequest, error) {
@@ -439,29 +483,13 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 							})
 						}
 					default:
-						source := mediaMessage.ToFileSource()
-						if source == nil {
-							continue
-						}
-						base64Data, mimeType, err := service.GetBase64Data(c, source, "formatting image for Claude")
+						block, err := convertClaudeMedia(c, mediaMessage)
 						if err != nil {
-							return nil, fmt.Errorf("get file data failed: %s", err.Error())
+							return nil, err
 						}
-						claudeMediaMessage := dto.ClaudeMediaMessage{
-							Source: &dto.ClaudeMessageSource{
-								Type: "base64",
-							},
+						if block != nil {
+							claudeMediaMessages = append(claudeMediaMessages, *block)
 						}
-						if strings.HasPrefix(mimeType, "application/pdf") {
-							claudeMediaMessage.Type = "document"
-						} else {
-							claudeMediaMessage.Type = "image"
-						}
-
-						claudeMediaMessage.Source.MediaType = mimeType
-						claudeMediaMessage.Source.Data = base64Data
-						claudeMediaMessages = append(claudeMediaMessages, claudeMediaMessage)
-						continue
 					}
 				}
 
