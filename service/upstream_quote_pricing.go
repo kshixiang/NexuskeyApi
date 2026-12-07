@@ -30,6 +30,17 @@ func UpstreamEndpointAllowed(path string, route *model.UpstreamSaleRoute) bool {
 	return endpoint != "" && slices.Contains(strings.Split(route.Endpoints, ","), string(endpoint))
 }
 
+func upstreamSupportsPublishedEndpoint(protocol string, endpoint constant.EndpointType) bool {
+	switch protocol {
+	case "openai":
+		return endpoint == constant.EndpointTypeOpenAI || endpoint == constant.EndpointTypeOpenAIResponse
+	case "anthropic":
+		return endpoint == constant.EndpointTypeAnthropic || endpoint == constant.EndpointTypeOpenAI
+	default:
+		return false
+	}
+}
+
 type UpstreamComparison struct {
 	Model     string                  `json:"model"`
 	At        time.Time               `json:"at"`
@@ -516,12 +527,9 @@ func upstreamSalePrice(group model.UpstreamQuoteGroup, quote UpstreamQuote, mult
 	needsResponses := group.Protocol == "openai" && upstreamQuoteRequiresResponses(quote)
 	chatEndpoint := string(constant.EndpointTypeOpenAI)
 	responsesEndpoint := string(constant.EndpointTypeOpenAIResponse)
-	var endpoints []string
-	for _, endpoint := range quote.Endpoints {
-		if (group.Protocol == "openai" && (endpoint == chatEndpoint || endpoint == responsesEndpoint)) ||
-			(group.Protocol == "anthropic" && endpoint == string(constant.EndpointTypeAnthropic)) {
-			endpoints = append(endpoints, endpoint)
-		} else {
+	endpoints := quote.Endpoints
+	for _, endpoint := range endpoints {
+		if !upstreamSupportsPublishedEndpoint(group.Protocol, constant.EndpointType(endpoint)) {
 			return result, errors.New("the quoted endpoint does not match the group's API protocol")
 		}
 	}

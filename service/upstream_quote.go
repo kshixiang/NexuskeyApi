@@ -656,8 +656,14 @@ func upstreamModelTestEndpoint(protocol string, quote UpstreamQuote) constant.En
 		return ""
 	}
 	if protocol == "anthropic" {
-		if quote.Kind != "image" && (len(quote.Endpoints) == 0 || slices.Contains(quote.Endpoints, string(constant.EndpointTypeAnthropic))) {
+		if quote.Kind == "image" {
+			return ""
+		}
+		if len(quote.Endpoints) == 0 || slices.Contains(quote.Endpoints, string(constant.EndpointTypeAnthropic)) {
 			return constant.EndpointTypeAnthropic
+		}
+		if slices.Contains(quote.Endpoints, string(constant.EndpointTypeOpenAI)) {
+			return constant.EndpointTypeOpenAI
 		}
 		return ""
 	}
@@ -841,7 +847,7 @@ func publishUpstreamGroup(tx *gorm.DB, preview UpstreamGroupPreview, version *mo
 		}
 		seen[key] = true
 		for _, endpoint := range strings.Split(price.Endpoints, ",") {
-			if (endpoint == string(constant.EndpointTypeAnthropic)) != (preview.Protocol == "anthropic") {
+			if !upstreamSupportsPublishedEndpoint(preview.Protocol, constant.EndpointType(endpoint)) {
 				return fmt.Errorf("%s: current protocol does not support %s", price.ModelName, endpoint)
 			}
 		}

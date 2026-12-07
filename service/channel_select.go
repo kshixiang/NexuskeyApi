@@ -174,8 +174,12 @@ func selectChannelForGroup(param *RetryParam, group string, retry int) (*model.C
 		return nil, nil
 	}
 	route, err := model.ResolveUpstreamSaleRoute(group, param.ModelName)
-	if err != nil || route == nil || !UpstreamEndpointAllowed(param.Ctx.Request.URL.Path, route) {
+	if err != nil || route == nil {
 		return nil, err
+	}
+	// Auto selection can try another group. For a named group the distributor reports the unpublished endpoint.
+	if param.TokenGroup == "auto" && !UpstreamEndpointAllowed(param.Ctx.Request.URL.Path, route) {
+		return nil, nil
 	}
 	common.SetContextKey(param.Ctx, constant.ContextKeyUpstreamSaleRoute, route)
 	return &route.Channel, nil

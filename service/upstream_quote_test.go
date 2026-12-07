@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/glebarez/sqlite"
@@ -183,6 +184,56 @@ func TestStringQuoteModelMultipliers(t *testing.T) {
 		require.InDelta(t, 20, route.FixedPrice, 1e-9)
 		require.False(t, route.ChatViaResponses)
 	})
+}
+
+func TestAnthropicUpstreamQuotePublishesChatCompletions(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.UpstreamSaleVersion{}, &model.UpstreamSaleModel{}))
+
+	group := model.UpstreamQuoteGroup{ID: 1, APIKey: "test-key", BaseURL: "https://example.com", Protocol: "anthropic"}
+	quote := UpstreamQuote{
+		ModelID: "claude-sonnet-5-5", Kind: "token", Unit: "usd", Confirmed: true, UsageVerified: true,
+		Tiers:     []UpstreamTier{{Input: common.GetPointer(1.0), Output: common.GetPointer(5.0), Cache1h: common.GetPointer(2.0)}},
+		Endpoints: []string{string(constant.EndpointTypeAnthropic)},
+	}
+	native, err := upstreamSalePrice(group, quote, 1)
+	require.NoError(t, err)
+	require.False(t, UpstreamEndpointAllowed("/v1/chat/completions", &model.UpstreamSaleRoute{Endpoints: native.Endpoints}))
+
+	quote.Endpoints = append(quote.Endpoints, string(constant.EndpointTypeOpenAI))
+	price, err := upstreamSalePrice(group, quote, 1)
+	require.NoError(t, err)
+	require.Equal(t, native.Expression, price.Expression)
+	require.False(t, price.ChatViaResponses)
+	require.Equal(t, constant.EndpointTypeAnthropic, upstreamModelTestEndpoint(group.Protocol, quote))
+	route := &model.UpstreamSaleRoute{Endpoints: price.Endpoints}
+	require.True(t, UpstreamEndpointAllowed("/v1/messages", route))
+	require.True(t, UpstreamEndpointAllowed("/v1/chat/completions", route))
+	require.False(t, UpstreamEndpointAllowed("/v1/responses", route))
+
+	preview := UpstreamGroupPreview{UpstreamQuoteGroup: group, Quotes: []UpstreamQuotePreview{{Quote: quote, Sale: &price}}}
+	version := model.UpstreamSaleVersion{GroupID: group.ID, Protocol: group.Protocol}
+	require.NoError(t, publishUpstreamGroup(db, preview, &version, 0))
+	restored := model.UpstreamSaleVersion{GroupID: group.ID, Protocol: group.Protocol}
+	require.NoError(t, publishUpstreamGroup(db, preview, &restored, version.ID))
+	var channel model.Channel
+	require.NoError(t, db.First(&channel, restored.ChannelID).Error)
+	require.Equal(t, constant.ChannelTypeAnthropic, channel.Type)
+	var restoredPrice model.UpstreamSaleModel
+	require.NoError(t, db.Where("version_id = ?", restored.ID).Take(&restoredPrice).Error)
+	require.Equal(t, price.Endpoints, restoredPrice.Endpoints)
+	require.Equal(t, native.Expression, restoredPrice.Expression)
+
+	quote.Endpoints = []string{string(constant.EndpointTypeOpenAI)}
+	require.Equal(t, constant.EndpointTypeOpenAI, upstreamModelTestEndpoint(group.Protocol, quote))
+	quote.Endpoints = []string{string(constant.EndpointTypeOpenAIResponse)}
+	_, err = upstreamSalePrice(group, quote, 1)
+	require.ErrorContains(t, err, "does not match the group's API protocol")
 }
 
 func TestListUpstreamQuoteChannelsPublishedGroups(t *testing.T) {
