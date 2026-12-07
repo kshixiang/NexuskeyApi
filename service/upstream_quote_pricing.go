@@ -26,6 +26,13 @@ func UpstreamEndpointAllowed(path string, route *model.UpstreamSaleRoute) bool {
 		endpoint = constant.EndpointTypeOpenAIResponse
 	case "/v1/messages":
 		endpoint = constant.EndpointTypeAnthropic
+	default:
+		if strings.HasPrefix(path, "/v1beta/models/") || strings.HasPrefix(path, "/v1/models/") {
+			_, action, _ := strings.Cut(path, ":")
+			if action == "generateContent" || action == "streamGenerateContent" {
+				endpoint = constant.EndpointTypeGemini
+			}
+		}
 	}
 	return endpoint != "" && slices.Contains(route.Endpoints, endpoint)
 }

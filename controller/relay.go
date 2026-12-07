@@ -56,13 +56,12 @@ func relayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIErro
 }
 
 func geminiRelayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
-	var err *types.NewAPIError
-	if strings.Contains(c.Request.URL.Path, "embed") {
-		err = relay.GeminiEmbeddingHandler(c, info)
-	} else {
-		err = relay.GeminiHelper(c, info)
+	switch info.Request.(type) {
+	case *dto.GeminiEmbeddingRequest, *dto.GeminiBatchEmbeddingRequest:
+		return relay.GeminiEmbeddingHandler(c, info)
+	default:
+		return relay.GeminiHelper(c, info)
 	}
-	return err
 }
 
 func Relay(c *gin.Context, relayFormat types.RelayFormat) {

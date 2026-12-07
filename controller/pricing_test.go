@@ -20,6 +20,9 @@ func TestPublishedUpstreamModelsExposeCompatibleEndpoints(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.UpstreamQuoteGroup{}, &model.UpstreamSaleVersion{}, &model.UpstreamSaleModel{}))
 
 	const expression = `tier("base", p * 3 + c * 15)`
+	openAIChatClients := []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeAnthropic, constant.EndpointTypeGemini}
+	openAIResponsesClients := []constant.EndpointType{constant.EndpointTypeOpenAIResponse, constant.EndpointTypeOpenAI, constant.EndpointTypeAnthropic, constant.EndpointTypeGemini}
+	openAIBothClients := []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeOpenAIResponse, constant.EndpointTypeAnthropic, constant.EndpointTypeGemini}
 	cases := []struct {
 		name             string
 		channelType      int
@@ -36,22 +39,22 @@ func TestPublishedUpstreamModelsExposeCompatibleEndpoints(t *testing.T) {
 		},
 		{
 			name: "responses-published", channelType: constant.ChannelTypeOpenAI,
-			storedEndpoints: "openai-response", clientEndpoints: []constant.EndpointType{constant.EndpointTypeOpenAIResponse, constant.EndpointTypeOpenAI},
-			wantResponses: true, unsupportedPath: "/v1/messages",
+			storedEndpoints: "openai-response", clientEndpoints: openAIResponsesClients,
+			wantResponses: true, unsupportedPath: "/v1/responses/compact",
 		},
 		{
 			name: "chat-and-responses-published", channelType: constant.ChannelTypeOpenAI,
-			storedEndpoints: "openai,openai-response", clientEndpoints: []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeOpenAIResponse},
-			unsupportedPath: "/v1/messages",
+			storedEndpoints: "openai,openai-response", clientEndpoints: openAIBothClients,
+			unsupportedPath: "/v1/embeddings",
 		},
 		{
 			name: "cache-priced-published", channelType: constant.ChannelTypeOpenAI,
-			storedEndpoints: "openai,openai-response", clientEndpoints: []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeOpenAIResponse},
-			chatViaResponses: true, wantResponses: true, unsupportedPath: "/v1/messages",
+			storedEndpoints: "openai,openai-response", clientEndpoints: openAIBothClients,
+			chatViaResponses: true, wantResponses: true, unsupportedPath: "/v1beta/models/cache-priced-published:countTokens",
 		},
 		{
 			name: "chat-published", channelType: constant.ChannelTypeOpenAI,
-			storedEndpoints: "openai", clientEndpoints: []constant.EndpointType{constant.EndpointTypeOpenAI},
+			storedEndpoints: "openai", clientEndpoints: openAIChatClients,
 			unsupportedPath: "/v1/responses",
 		},
 	}
@@ -75,6 +78,11 @@ func TestPublishedUpstreamModelsExposeCompatibleEndpoints(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, route)
 			require.True(t, service.UpstreamEndpointAllowed("/v1/chat/completions", route))
+			require.True(t, service.UpstreamEndpointAllowed("/v1/messages", route))
+			gemini := tc.channelType == constant.ChannelTypeOpenAI
+			require.Equal(t, gemini, service.UpstreamEndpointAllowed("/v1beta/models/"+tc.name+":generateContent", route))
+			require.Equal(t, gemini, service.UpstreamEndpointAllowed("/v1/models/"+tc.name+":streamGenerateContent", route))
+			require.False(t, service.UpstreamEndpointAllowed("/v1beta/models/"+tc.name+":embedContent", route))
 			require.False(t, service.UpstreamEndpointAllowed(tc.unsupportedPath, route))
 			require.Equal(t, tc.wantResponses, route.ChatViaResponses)
 			require.Equal(t, version.ID, route.Version)

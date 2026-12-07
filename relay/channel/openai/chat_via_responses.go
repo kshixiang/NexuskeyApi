@@ -545,6 +545,9 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
 		}
 	}
+	if info.RelayFormat == types.RelayFormatGemini && !sendChatChunk(helper.GenerateFinalUsageResponse(responseId, createAt, model, *usage)) {
+		return nil, streamErr
+	}
 
 	if info.RelayFormat == types.RelayFormatOpenAI {
 		helper.Done(c)

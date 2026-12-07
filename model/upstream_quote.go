@@ -143,27 +143,36 @@ type UpstreamSaleRoute struct {
 	ChatViaResponses bool
 }
 
-// upstreamSaleClientEndpoints adds the client endpoints that can use a published upstream endpoint.
-func upstreamSaleClientEndpoints(channelType int, published string) (endpoints []constant.EndpointType, chatViaResponses bool) {
+// upstreamSaleClientEndpoints adds client formats handled by the published channel's relay adaptor.
+func upstreamSaleClientEndpoints(channelType int, published string) ([]constant.EndpointType, bool) {
+	var endpoints []constant.EndpointType
 	for _, endpoint := range strings.Split(published, ",") {
 		if endpoint != "" {
 			endpoints = append(endpoints, constant.EndpointType(endpoint))
 		}
 	}
-	if slices.Contains(endpoints, constant.EndpointTypeOpenAI) {
-		return endpoints, false
-	}
+
+	hasChat := slices.Contains(endpoints, constant.EndpointTypeOpenAI)
+	var compatible []constant.EndpointType
+	chatViaResponses := false
 	switch channelType {
 	case constant.ChannelTypeAnthropic:
 		if slices.Contains(endpoints, constant.EndpointTypeAnthropic) {
-			endpoints = append(endpoints, constant.EndpointTypeOpenAI)
+			compatible = []constant.EndpointType{constant.EndpointTypeOpenAI}
 		}
 	case constant.ChannelTypeOpenAI:
-		if slices.Contains(endpoints, constant.EndpointTypeOpenAIResponse) {
-			return append(endpoints, constant.EndpointTypeOpenAI), true
+		hasResponses := slices.Contains(endpoints, constant.EndpointTypeOpenAIResponse)
+		if hasChat || hasResponses {
+			compatible = []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeAnthropic, constant.EndpointTypeGemini}
+			chatViaResponses = !hasChat
 		}
 	}
-	return endpoints, false
+	for _, endpoint := range compatible {
+		if !slices.Contains(endpoints, endpoint) {
+			endpoints = append(endpoints, endpoint)
+		}
+	}
+	return endpoints, chatViaResponses
 }
 
 const upstreamGroupPrefix = "upstream-sale-"

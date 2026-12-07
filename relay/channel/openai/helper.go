@@ -58,7 +58,7 @@ func handleGeminiFormat(c *gin.Context, data string, info *relaycommon.RelayInfo
 
 	geminiResponse := service.StreamResponseOpenAI2Gemini(&streamResponse, info)
 
-	// 如果返回 nil，表示没有实际内容，跳过发送
+	// Skip empty chunks that contain neither a finish reason nor usage.
 	if geminiResponse == nil {
 		return nil
 	}
