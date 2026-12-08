@@ -281,6 +281,35 @@ func AddToken(c *gin.Context) {
 	})
 }
 
+// PreviewCleanupInactiveTokens returns the number of the user's API keys that
+// would be removed by the unused-key cleanup.
+func PreviewCleanupInactiveTokens(c *gin.Context) {
+	count, err := model.CountInactiveTokens(c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data":    count,
+	})
+}
+
+// CleanupInactiveTokens deletes the user's API keys unused for over 15 days.
+func CleanupInactiveTokens(c *gin.Context) {
+	rows, err := model.DeleteInactiveTokens(c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data":    rows,
+	})
+}
+
 func DeleteToken(c *gin.Context) {
 	id, _ := strconv.Atoi(c.Param("id"))
 	userId := c.GetInt("id")

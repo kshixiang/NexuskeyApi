@@ -120,6 +120,20 @@ export async function updateApiKeyStatus(
   return res.data
 }
 
+/** Preview how many of the current user's API keys are unused for over 15 days. */
+export async function previewCleanupInactiveTokens(): Promise<
+  ApiResponse<number>
+> {
+  const res = await api.get('/api/token/cleanup/preview')
+  return res.data
+}
+
+/** Delete the current user's API keys unused for over 15 days. Returns the deleted count. */
+export async function cleanupInactiveTokens(): Promise<ApiResponse<number>> {
+  const res = await api.delete('/api/token/cleanup')
+  return res.data
+}
+
 // Fetch the real (unmasked) key for a token by ID
 export async function fetchTokenKey(
   id: number

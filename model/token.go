@@ -474,6 +474,68 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 	return len(tokens), nil
 }
 
+const inactiveTokenDays = 15
+
+// inactiveTokenQuery is the single source of truth for the unused-token
+// cleanup filters, shared by the preview count and the delete so both scopes
+// stay identical. Legacy tokens have accessed_time = 0, so fall back to
+// created_time in that case.
+func inactiveTokenQuery(userId int) *gorm.DB {
+	cutoff := common.GetTimestamp() - inactiveTokenDays*24*3600
+	return DB.Where(
+		"user_id = ? AND deleted_at IS NULL AND "+
+			"((accessed_time > 0 AND accessed_time < ?) OR (accessed_time = 0 AND created_time < ?))",
+		userId, cutoff, cutoff,
+	)
+}
+
+// CountInactiveTokens returns how many of the user's tokens match the cleanup criteria.
+func CountInactiveTokens(userId int) (int64, error) {
+	var count int64
+	err := inactiveTokenQuery(userId).Model(&Token{}).Count(&count).Error
+	return count, err
+}
+
+// DeleteInactiveTokens soft-deletes the user's unused tokens in batches and
+// invalidates their Redis caches so they stop working immediately.
+func DeleteInactiveTokens(userId int) (int64, error) {
+	const batchSize = 1000
+	var total int64
+	for {
+		var tokens []Token
+		if err := inactiveTokenQuery(userId).Limit(batchSize).Find(&tokens).Error; err != nil {
+			return total, err
+		}
+		if len(tokens) == 0 {
+			break
+		}
+
+		ids := make([]int, 0, len(tokens))
+		keys := make([]string, 0, len(tokens))
+		for _, token := range tokens {
+			ids = append(ids, token.Id)
+			keys = append(keys, token.Key)
+		}
+		if err := DB.Where("id IN (?)", ids).Delete(&Token{}).Error; err != nil {
+			return total, err
+		}
+		total += int64(len(tokens))
+
+		if common.RedisEnabled {
+			gopool.Go(func() {
+				for _, key := range keys {
+					_ = cacheDeleteToken(key)
+				}
+			})
+		}
+
+		if len(tokens) < batchSize {
+			break
+		}
+	}
+	return total, nil
+}
+
 func GetTokenKeysByIds(ids []int, userId int) ([]Token, error) {
 	var tokens []Token
 	err := DB.Select("id", commonKeyCol).
