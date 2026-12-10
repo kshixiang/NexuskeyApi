@@ -42,26 +42,25 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		return
 	}
 
-	// 无条件新建 StreamStatus
-	info.StreamStatus = relaycommon.NewStreamStatus()
-
-	// 确保响应体总是被关闭
-	defer func() {
-		if resp.Body != nil {
-			resp.Body.Close()
-		}
-	}()
+	// Keep diagnostics on a prepared stream and start fresh on a relay retry.
+	if info.StreamStatus == nil || info.StreamStatus.EndReason != relaycommon.StreamEndReasonNone {
+		info.StreamStatus = relaycommon.NewStreamStatus()
+	}
+	status := info.StreamStatus
 
 	streamingTimeout := time.Duration(constant.StreamingTimeout) * time.Second
 
 	var (
-		stopChan   = make(chan bool, 3) // 增加缓冲区避免阻塞
-		errorChan  = make(chan *types.NewAPIError, 1)
-		scanner    = bufio.NewScanner(resp.Body)
-		ticker     = time.NewTicker(streamingTimeout)
-		pingTicker *time.Ticker
-		writeMutex sync.Mutex     // Mutex to protect concurrent writes
-		wg         sync.WaitGroup // 用于等待所有 goroutine 退出
+		errorChan   = make(chan *types.NewAPIError, 1)
+		scanner     = bufio.NewScanner(resp.Body)
+		ticker      = time.NewTicker(streamingTimeout)
+		pingTicker  *time.Ticker
+		writeMutex  sync.Mutex
+		wg          sync.WaitGroup
+		scanReason  relaycommon.StreamEndReason
+		scanErr     error
+		scannerDone = make(chan struct{})
+		handlerDone = make(chan struct{})
 	)
 
 	generalSettings := operation_setting.GetGeneralSetting()
@@ -84,11 +83,12 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		println("ping interval seconds:", int64(pingInterval.Seconds()))
 	}
 
-	// 改进资源清理，确保所有 goroutine 正确退出
+	ctx, cancel := context.WithCancel(context.Background())
 	defer func() {
-		// 通知所有 goroutine 停止
-		common.SafeSendBool(stopChan, true)
-
+		cancel()
+		if resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		ticker.Stop()
 		if pingTicker != nil {
 			pingTicker.Stop()
@@ -111,28 +111,27 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		default:
 		}
 
-		close(stopChan)
+		if status.IsNormalEnd() && !status.HasErrors() {
+			logger.LogInfo(c, fmt.Sprintf("stream ended: %s", status.Summary()))
+		} else {
+			logger.LogError(c, fmt.Sprintf("stream ended: %s, received=%d", status.Summary(), info.ReceivedResponseCount))
+		}
 	}()
 
 	scanner.Buffer(make([]byte, InitialScannerBufferSize), getScannerBufferSize())
 	scanner.Split(bufio.ScanLines)
 	SetEventStreamHeaders(c)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	ctx = context.WithValue(ctx, "stop_chan", stopChan)
-
 	// Handle ping data sending with improved error handling
 	if pingEnabled && pingTicker != nil {
 		wg.Add(1)
 		gopool.Go(func() {
+			defer wg.Done()
 			defer func() {
-				wg.Done()
 				if r := recover(); r != nil {
 					logger.LogError(c, fmt.Sprintf("ping goroutine panic: %v", r))
-					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPanic, fmt.Errorf("ping panic: %v", r))
-					common.SafeSendBool(stopChan, true)
+					status.SetEndReason(relaycommon.StreamEndReasonPanic, fmt.Errorf("ping panic: %v", r))
+					cancel()
 				}
 				if common.DebugEnabled {
 					println("ping goroutine exited")
@@ -152,14 +151,16 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 					gopool.Go(func() {
 						writeMutex.Lock()
 						defer writeMutex.Unlock()
-						done <- PingData(c)
+						if ctx.Err() == nil {
+							done <- PingData(c)
+						}
 					})
 
 					select {
 					case err := <-done:
 						if err != nil {
 							logger.LogError(c, "ping data error: "+err.Error())
-							info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPingFail, err)
+							status.SetEndReason(relaycommon.StreamEndReasonPingFail, err)
 							return
 						}
 						if common.DebugEnabled {
@@ -167,16 +168,12 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 						}
 					case <-time.After(10 * time.Second):
 						logger.LogError(c, "ping data send timeout")
-						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPingFail, fmt.Errorf("ping send timeout"))
+						status.SetEndReason(relaycommon.StreamEndReasonPingFail, fmt.Errorf("ping send timeout"))
 						return
 					case <-ctx.Done():
 						return
-					case <-stopChan:
-						return
 					}
 				case <-ctx.Done():
-					return
-				case <-stopChan:
 					return
 				case <-c.Request.Context().Done():
 					// 监听客户端断开连接
@@ -193,37 +190,50 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 
 	wg.Add(1)
 	gopool.Go(func() {
+		defer wg.Done()
+		defer close(handlerDone)
 		defer func() {
-			wg.Done()
 			if r := recover(); r != nil {
 				logger.LogError(c, fmt.Sprintf("data handler goroutine panic: %v", r))
-				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPanic, fmt.Errorf("handler panic: %v", r))
+				status.SetEndReason(relaycommon.StreamEndReasonPanic, fmt.Errorf("handler panic: %v", r))
 			}
-			common.SafeSendBool(stopChan, true)
 		}()
-		sr := newStreamResult(info.StreamStatus)
+		sr := newStreamResult(status)
 		for data := range dataChan {
-			sr.reset()
-			writeMutex.Lock()
-			dataHandler(data, sr)
-			writeMutex.Unlock()
+			if ctx.Err() != nil {
+				return
+			}
+			func() {
+				writeMutex.Lock()
+				defer writeMutex.Unlock()
+				if ctx.Err() == nil {
+					sr.reset()
+					dataHandler(data, sr)
+				}
+			}()
 			if sr.IsStopped() {
 				return
 			}
+		}
+		// The scanner publishes its result before closing dataChan. Apply it after
+		// the callbacks have drained the queue and had a chance to stop the stream.
+		if scanReason != relaycommon.StreamEndReasonNone {
+			status.SetEndReason(scanReason, scanErr)
 		}
 	})
 
 	// Scanner goroutine with improved error handling
 	wg.Add(1)
 	common.RelayCtxGo(ctx, func() {
+		defer wg.Done()
+		defer close(scannerDone)
+		defer close(dataChan)
 		defer func() {
-			close(dataChan)
-			wg.Done()
 			if r := recover(); r != nil {
 				logger.LogError(c, fmt.Sprintf("scanner goroutine panic: %v", r))
-				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPanic, fmt.Errorf("scanner panic: %v", r))
+				scanReason = relaycommon.StreamEndReasonPanic
+				scanErr = fmt.Errorf("scanner panic: %v", r)
 			}
-			common.SafeSendBool(stopChan, true)
 			if common.DebugEnabled {
 				println("scanner goroutine exited")
 			}
@@ -233,12 +243,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		for scanner.Scan() {
 			// 检查是否需要停止
 			select {
-			case <-stopChan:
-				return
 			case <-ctx.Done():
-				return
-			case <-c.Request.Context().Done():
-				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
 				return
 			default:
 			}
@@ -270,7 +275,8 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			if !strings.HasPrefix(data, "[DONE]") {
 				if event == "error" || strings.Contains(data, "error") || strings.Contains(data, `"Error"`) || strings.Contains(data, "fail") || strings.Contains(data, `\u`) {
 					if err := service.UpstreamPayloadError([]byte(data), event); err != nil {
-						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonHandlerStop, err)
+						scanReason = relaycommon.StreamEndReasonHandlerStop
+						scanErr = err
 						errorChan <- err
 						return
 					}
@@ -282,11 +288,9 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				case dataChan <- data:
 				case <-ctx.Done():
 					return
-				case <-stopChan:
-					return
 				}
 			} else {
-				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
+				scanReason = relaycommon.StreamEndReasonDone
 				if common.DebugEnabled {
 					println("received [DONE], stopping scanner")
 				}
@@ -294,29 +298,35 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			}
 		}
 
-		if err := scanner.Err(); err != nil {
-			if err != io.EOF {
-				logger.LogError(c, "scanner error: "+err.Error())
-				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, err)
-			}
+		if ctx.Err() != nil {
+			return
 		}
-		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonEOF, nil)
+		if err := scanner.Err(); err != nil && err != io.EOF {
+			logger.LogError(c, "scanner error: "+err.Error())
+			scanReason = relaycommon.StreamEndReasonScannerErr
+			scanErr = err
+			return
+		}
+		scanReason = relaycommon.StreamEndReasonEOF
 	})
 
-	// 主循环等待完成或超时
+	requestCtx := c.Request.Context()
 	select {
 	case <-ticker.C:
-		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, nil)
-	case <-stopChan:
-		// EndReason already set by the goroutine that triggered stopChan
-	case <-c.Request.Context().Done():
-		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
-	}
-
-	if info.StreamStatus.IsNormalEnd() && !info.StreamStatus.HasErrors() {
-		logger.LogInfo(c, fmt.Sprintf("stream ended: %s", info.StreamStatus.Summary()))
-	} else {
-		logger.LogError(c, fmt.Sprintf("stream ended: %s, received=%d", info.StreamStatus.Summary(), info.ReceivedResponseCount))
+		status.SetEndReason(relaycommon.StreamEndReasonTimeout, nil)
+	case <-handlerDone:
+	case <-ctx.Done():
+	case <-requestCtx.Done():
+		status.SetEndReason(relaycommon.StreamEndReasonClientGone, requestCtx.Err())
+	case <-scannerDone:
+		// Upstream has finished, so its idle timeout no longer applies while
+		// queued events are being written to the client.
+		select {
+		case <-handlerDone:
+		case <-ctx.Done():
+		case <-requestCtx.Done():
+			status.SetEndReason(relaycommon.StreamEndReasonClientGone, requestCtx.Err())
+		}
 	}
 	return
 }

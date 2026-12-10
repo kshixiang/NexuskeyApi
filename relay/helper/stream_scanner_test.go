@@ -640,6 +640,63 @@ func TestStreamScannerHandler_StreamStatus_PreInitialized(t *testing.T) {
 	assert.Equal(t, 1, info.StreamStatus.TotalErrorCount())
 }
 
+func TestStreamScannerHandler_DrainsQueuedEventsBeforeReturning(t *testing.T) {
+	for _, terminal := range []struct {
+		name   string
+		marker string
+		reason relaycommon.StreamEndReason
+	}{
+		{name: "done", marker: "data: [DONE]\n\n", reason: relaycommon.StreamEndReasonDone},
+		{name: "eof", reason: relaycommon.StreamEndReasonEOF},
+	} {
+		t.Run(terminal.name, func(t *testing.T) {
+			body := "data: text\n\ndata: tool-arguments\n\ndata: response.completed\n\n" + terminal.marker
+			c, resp, info := setupStreamTest(t, strings.NewReader(body))
+			started := make(chan struct{})
+			release := make(chan struct{})
+			defer close(release)
+			chunks := make(chan string, 3)
+			finished := make(chan struct{})
+			go func() {
+				StreamScannerHandler(c, resp, info, func(data string, sr *StreamResult) {
+					if data == "text" {
+						close(started)
+						<-release
+					}
+					chunks <- data
+				})
+				close(finished)
+			}()
+			t.Cleanup(func() {
+				<-finished
+			})
+
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatal("handler did not receive the first event")
+			}
+			select {
+			case <-finished:
+				t.Fatal("scanner returned while SSE events were still waiting for the handler")
+			case <-time.After(6 * time.Second):
+			}
+			release <- struct{}{}
+			select {
+			case <-finished:
+			case <-time.After(time.Second):
+				t.Fatal("scanner did not finish after releasing the handler")
+			}
+
+			require.Len(t, chunks, 3)
+			for _, want := range []string{"text", "tool-arguments", "response.completed"} {
+				require.Equal(t, want, <-chunks)
+			}
+			require.Equal(t, terminal.reason, info.StreamStatus.EndReason)
+		})
+	}
+}
+
 func TestStreamScannerHandler_PingInterleavesWithSlowUpstream(t *testing.T) {
 	t.Parallel()
 
