@@ -32,6 +32,8 @@ func FetchUpstreamQuoteSnapshot(ctx context.Context, source string) (UpstreamImp
 		if token == "" {
 			return UpstreamImport{}, errors.New("Geek2API requires GEEK2API_QUOTE_BEARER_TOKEN to fetch quotes; you can also upload or paste a JSON snapshot")
 		}
+	case "sub2api":
+		endpoint = "https://sub2api.wishtoapp.com/api/v1/model-plaza"
 	default:
 		return UpstreamImport{}, errors.New("unknown upstream quote source")
 	}
@@ -80,6 +82,9 @@ func ParseUpstreamQuoteSnapshot(source string, raw []byte) (UpstreamImport, erro
 		result.Groups, err = parseStringQuotes(envelope.Data)
 	case "geek2api":
 		result.Groups, err = parseGeek2APIQuotes(envelope.Data)
+	case "sub2api":
+		// Same model-plaza snapshot format as Kedaya.
+		result.Groups, err = parseKedayaQuotes(envelope.Data)
 	default:
 		err = errors.New("unknown upstream quote source")
 	}

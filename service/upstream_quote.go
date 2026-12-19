@@ -92,6 +92,8 @@ func upstreamSource(source string) (name, page, domain string) {
 		return "String AI", "https://www.string.ink/dashboard/pricing", "string.ink"
 	case "geek2api":
 		return "Geek2API", "https://www.geek2api.com/model-plaza", "geek2api.com"
+	case "sub2api":
+		return "Sub2API", "https://sub2api.wishtoapp.com/model-plaza?embedded=1", "sub2api.wishtoapp.com"
 	}
 	return "", "", ""
 }
